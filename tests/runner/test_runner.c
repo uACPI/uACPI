@@ -31,6 +31,9 @@
 // The test wants uACPI initialized with UACPI_FLAG_BAD_CSUM_FATAL
 #define API_TEST_BAD_CSUM_FATAL (1 << 1)
 
+// The test doesn't want the runner's default root EC handler installed
+#define API_TEST_NO_EC_HANDLER (1 << 2)
+
 /*
  * Tests that exercise the API directly instead of evaluating \MAIN, selected
  * by the value that the test case is expected to return.
@@ -44,6 +47,7 @@ static const struct api_test {
     { "check-address-spaces-work", test_address_spaces, 0 },
     { "check-global-lock-nesting", test_global_lock_nesting, 0 },
     { "check-opregion-concurrency", test_opregion_concurrency, 0 },
+    { "check-reg-opregions", test_reg_opregions, API_TEST_NO_EC_HANDLER },
     { "check-notify-install-handles-oom", test_notify_install_oom, 0 },
     { "check-notify-handlers-dont-deadlock", test_notify_handlers_vs_work, 0 },
     { "check-event-api-doesnt-deadlock", test_event_api_vs_work, 0 },
@@ -541,11 +545,13 @@ static void run_test(
         uacpi_object_unref(runner_id);
     }
 
-    st = uacpi_install_address_space_handler(
-        uacpi_namespace_root(), UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
-        handle_ec, NULL
-    );
-    ensure_ok_status(st);
+    if (api_test == NULL || !(api_test->flags & API_TEST_NO_EC_HANDLER)) {
+        st = uacpi_install_address_space_handler(
+            uacpi_namespace_root(), UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+            handle_ec, NULL
+        );
+        ensure_ok_status(st);
+    }
 
     if (!g_no_fadt_gpe_blocks) {
         st = uacpi_install_gpe_handler(
