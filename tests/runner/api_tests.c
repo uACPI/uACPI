@@ -565,7 +565,7 @@ void test_address_spaces(void)
     uacpi_status st;
     uacpi_object *arg;
     struct uninstaller_ctx self_ctx = { 0 };
-    struct uninstaller_ctx old_ctx = { 0 }, new_ctx = { 0 };
+    struct uninstaller_ctx old_ctx = { 0 }, new_ctx = { 0 }, taken_ctx = { 0 };
     uacpi_namespace_node *oem_device, *ipmi_device, *taken_device;
     uacpi_namespace_node *gpio_device;
     uacpi_u64 out_value;
@@ -717,6 +717,38 @@ void test_address_spaces(void)
     old_ctx.device = NULL;
     st = uacpi_uninstall_address_space_handler(
         uacpi_namespace_root(), UNINSTALLER_ADDRESS_SPACE, uninstaller_handler
+    );
+    ensure_ok_status(st);
+
+    /*
+     * A handler that is told to detach a region because a closer one takes it
+     * over is free to uninstall itself in response as well.
+     */
+    taken_ctx.device = uacpi_namespace_root();
+
+    st = uacpi_install_address_space_handler(
+        uacpi_namespace_root(), UNINSTALLER_ADDRESS_SPACE,
+        uninstaller_handler, &taken_ctx
+    );
+    ensure_ok_status(st);
+
+    st = uacpi_eval_simple_integer(NULL, "\\OEM5.READ", &out_value);
+    ensure_ok_status(st);
+
+    st = uacpi_install_address_space_handler(
+        taken_device, UNINSTALLER_ADDRESS_SPACE, uninstaller_handler, &new_ctx
+    );
+    ensure_ok_status(st);
+    ensure_ok_status(taken_ctx.st);
+
+    st = uacpi_uninstall_address_space_handler(
+        uacpi_namespace_root(), UNINSTALLER_ADDRESS_SPACE, uninstaller_handler
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("a handler that uninstalled itself is still there");
+
+    st = uacpi_uninstall_address_space_handler(
+        taken_device, UNINSTALLER_ADDRESS_SPACE, uninstaller_handler
     );
     ensure_ok_status(st);
 
@@ -1222,6 +1254,380 @@ void test_global_lock_nesting(void)
         glk_ec_handler
     ));
 
+    work_threads_stop();
+}
+
+#define DRAIN_ADDRESS_SPACE ((uacpi_address_space)0x83)
+
+struct ec_abba_ctx {
+    mutex_t lock;
+    condvar_t cv;
+    bool a_in_handler;
+    bool b_holding_gl;
+    uacpi_status a_eval_st;
+    uacpi_u64 a_val;
+};
+
+static bool pred_a_in_handler(void *opaque)
+{
+    struct ec_abba_ctx *ctx = opaque;
+    return ctx->a_in_handler;
+}
+
+static bool pred_b_holding_gl(void *opaque)
+{
+    struct ec_abba_ctx *ctx = opaque;
+    return ctx->b_holding_gl;
+}
+
+static uacpi_status ec_abba_handler(uacpi_region_op op, uacpi_handle op_data)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+        struct ec_abba_ctx *ctx = rw->handler_context;
+        uacpi_status st;
+        uacpi_u32 seq;
+
+        if (rw->offset == 0) {
+            /*
+             * Thread A is inside a NoLock EC handler. Signal Thread B to take
+             * the global lock and wait until it holds it, then acquire the
+             * global lock ourselves (honoring _GLK = 1). Thread B will then
+             * access a Lock field on the same EC region before releasing the
+             * global lock.
+             */
+            mutex_lock(&ctx->lock);
+            ctx->a_in_handler = true;
+            condvar_broadcast(&ctx->cv);
+            condvar_wait(&ctx->cv, &ctx->lock, pred_b_holding_gl, ctx);
+            mutex_unlock(&ctx->lock);
+        }
+
+        st = uacpi_acquire_global_lock(0xFFFF, &seq);
+        if (st != UACPI_STATUS_OK)
+            return st;
+
+        rw->value = rw->offset == 0 ? 0x5A : 0x5B;
+
+        return uacpi_release_global_lock(seq);
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static void ec_abba_thread_a(void *opaque)
+{
+    struct ec_abba_ctx *ctx = opaque;
+
+    ctx->a_eval_st = uacpi_eval_simple_integer(
+        UACPI_NULL, "\\EC0.RNLK", &ctx->a_val
+    );
+}
+
+struct drain_test_ctx {
+    mutex_t lock;
+    condvar_t cv;
+
+    bool park_on_read;
+    bool park_on_attach;
+    bool kill_on_read;
+
+    bool in_callback;
+    bool release_callback;
+    bool callback_finished;
+    bool detached;
+    bool saw_detached_during_kill;
+
+    uacpi_namespace_node *uninstall_dev;
+    uacpi_status uninstall_st;
+    bool uninstall_done;
+    bool detached_before_uninstall_ret;
+
+    uacpi_status eval_st;
+    uacpi_u64 eval_val;
+    const char *eval_path;
+};
+
+static bool pred_in_callback(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+    return ctx->in_callback;
+}
+
+static bool pred_release_callback(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+    return ctx->release_callback;
+}
+
+static uacpi_status drain_test_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH: {
+        uacpi_region_attach_data *attach = op_data;
+        struct drain_test_ctx *ctx = attach->handler_context;
+
+        if (ctx->park_on_attach) {
+            mutex_lock(&ctx->lock);
+            ctx->in_callback = true;
+            condvar_broadcast(&ctx->cv);
+            condvar_wait(&ctx->cv, &ctx->lock, pred_release_callback, ctx);
+            ctx->callback_finished = true;
+            mutex_unlock(&ctx->lock);
+        }
+
+        return UACPI_STATUS_OK;
+    }
+    case UACPI_REGION_OP_DETACH: {
+        uacpi_region_detach_data *detach = op_data;
+        struct drain_test_ctx *ctx = detach->handler_context;
+
+        mutex_lock(&ctx->lock);
+        if ((ctx->park_on_read || ctx->park_on_attach || ctx->kill_on_read) &&
+            !ctx->callback_finished)
+            error("DETACH ran while an in-flight callback had not finished");
+        ctx->detached = true;
+        mutex_unlock(&ctx->lock);
+
+        return UACPI_STATUS_OK;
+    }
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+        struct drain_test_ctx *ctx = rw->handler_context;
+
+        if (ctx->park_on_read) {
+            mutex_lock(&ctx->lock);
+            ctx->in_callback = true;
+            condvar_broadcast(&ctx->cv);
+            condvar_wait(&ctx->cv, &ctx->lock, pred_release_callback, ctx);
+            ctx->callback_finished = true;
+            mutex_unlock(&ctx->lock);
+        } else if (ctx->kill_on_read) {
+            ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\DRN2.KILL"));
+
+            mutex_lock(&ctx->lock);
+            ctx->saw_detached_during_kill = ctx->detached;
+            ctx->callback_finished = true;
+            mutex_unlock(&ctx->lock);
+        }
+
+        rw->value = 0x33;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static void drain_eval_thread(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+
+    ctx->eval_st = uacpi_eval_simple_integer(
+        UACPI_NULL, ctx->eval_path, &ctx->eval_val
+    );
+}
+
+static void drain_uninstall_thread(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+    uacpi_status st;
+
+    st = uacpi_uninstall_address_space_handler(
+        ctx->uninstall_dev, DRAIN_ADDRESS_SPACE, drain_test_handler
+    );
+
+    mutex_lock(&ctx->lock);
+    ctx->uninstall_st = st;
+    ctx->detached_before_uninstall_ret = ctx->detached;
+    ctx->uninstall_done = true;
+    mutex_unlock(&ctx->lock);
+}
+
+void test_opregion_concurrency(void)
+{
+    uacpi_namespace_node *ec_dev, *drn0_dev, *drn1_dev, *drn2_dev;
+    struct ec_abba_ctx abba = { 0 };
+    struct drain_test_ctx drain = { 0 };
+    thread_t thread_a, thread_b;
+    uacpi_u64 val = 0;
+    uacpi_u32 seq;
+
+    work_threads_start();
+
+    /*
+     * 1. NoLock EC (_GLK = 1) vs Lock EC on the same region must not AB-BA
+     * deadlock
+     */
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\EC0", &ec_dev));
+    mutex_init(&abba.lock);
+    condvar_init(&abba.cv);
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        ec_abba_handler, &abba
+    ));
+
+    thread_create(&thread_a, ec_abba_thread_a, &abba);
+
+    mutex_lock(&abba.lock);
+    condvar_wait(&abba.cv, &abba.lock, pred_a_in_handler, &abba);
+    mutex_unlock(&abba.lock);
+
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+
+    mutex_lock(&abba.lock);
+    abba.b_holding_gl = true;
+    condvar_broadcast(&abba.cv);
+    mutex_unlock(&abba.lock);
+
+    /*
+     * Give Thread A a moment to enter uacpi_acquire_global_lock(), then access
+     * the Lock field on the same EC region while still holding the global lock.
+     */
+    millisecond_sleep(10);
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RLCK", &val));
+    if (val != 0x5B)
+        error("Lock EC read returned unexpected value %"PRIu64, val);
+
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    thread_join(&thread_a);
+
+    ensure_ok_status(abba.a_eval_st);
+    if (abba.a_val != 0x5A)
+        error("NoLock EC read returned unexpected value %"PRIu64, abba.a_val);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, ec_abba_handler
+    ));
+    condvar_free(&abba.cv);
+    mutex_free(&abba.lock);
+
+    /*
+     * 2. Uninstall must drain an in-flight READ before invoking DETACH or
+     * returning
+     */
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DRN0", &drn0_dev));
+    mutex_init(&drain.lock);
+    condvar_init(&drain.cv);
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        drn0_dev, DRAIN_ADDRESS_SPACE, drain_test_handler, &drain
+    ));
+
+    // Pre-attach REG0
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\DRN0.READ", &val));
+
+    drain.park_on_read = true;
+    drain.eval_path = "\\DRN0.READ";
+    drain.uninstall_dev = drn0_dev;
+    thread_create(&thread_a, drain_eval_thread, &drain);
+
+    mutex_lock(&drain.lock);
+    condvar_wait(&drain.cv, &drain.lock, pred_in_callback, &drain);
+    mutex_unlock(&drain.lock);
+
+    thread_create(&thread_b, drain_uninstall_thread, &drain);
+    millisecond_sleep(20);
+
+    mutex_lock(&drain.lock);
+    if (drain.detached || drain.uninstall_done)
+        error("uninstall detached or returned while READ was still in flight");
+    drain.release_callback = true;
+    condvar_broadcast(&drain.cv);
+    mutex_unlock(&drain.lock);
+
+    thread_join(&thread_a);
+    thread_join(&thread_b);
+
+    ensure_ok_status(drain.eval_st);
+    ensure_ok_status(drain.uninstall_st);
+    if (!drain.detached || !drain.detached_before_uninstall_ret)
+        error("DETACH did not complete before uninstall returned");
+
+    // 3. Uninstall must drain an in-flight ATTACH and its undo-DETACH
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DRN1", &drn1_dev));
+    drain.park_on_read = false;
+    drain.park_on_attach = true;
+    drain.in_callback = false;
+    drain.release_callback = false;
+    drain.callback_finished = false;
+    drain.detached = false;
+    drain.uninstall_done = false;
+    drain.detached_before_uninstall_ret = false;
+    drain.eval_path = "\\DRN1.READ";
+    drain.uninstall_dev = drn1_dev;
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        drn1_dev, DRAIN_ADDRESS_SPACE, drain_test_handler, &drain
+    ));
+
+    thread_create(&thread_a, drain_eval_thread, &drain);
+
+    mutex_lock(&drain.lock);
+    condvar_wait(&drain.cv, &drain.lock, pred_in_callback, &drain);
+    mutex_unlock(&drain.lock);
+
+    thread_create(&thread_b, drain_uninstall_thread, &drain);
+    millisecond_sleep(20);
+
+    mutex_lock(&drain.lock);
+    if (drain.detached || drain.uninstall_done)
+        error("uninstall detached or returned while ATTACH was still in flight");
+    drain.release_callback = true;
+    condvar_broadcast(&drain.cv);
+    mutex_unlock(&drain.lock);
+
+    thread_join(&thread_a);
+    thread_join(&thread_b);
+
+    if (drain.eval_st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER after region detached mid-ATTACH, got %s",
+              uacpi_status_to_string(drain.eval_st));
+    ensure_ok_status(drain.uninstall_st);
+    if (!drain.detached || !drain.detached_before_uninstall_ret)
+        error("undo-DETACH did not complete before uninstall returned");
+
+    /*
+     * 4. CopyObject overwriting a region during READ defers DETACH until READ
+     * ends
+     */
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DRN2", &drn2_dev));
+    drain.park_on_attach = false;
+    drain.kill_on_read = false;
+    drain.callback_finished = false;
+    drain.detached = false;
+    drain.saw_detached_during_kill = false;
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        drn2_dev, DRAIN_ADDRESS_SPACE, drain_test_handler, &drain
+    ));
+
+    // Pre-attach REG2
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\DRN2.READ", &val));
+
+    drain.kill_on_read = true;
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\DRN2.READ", &val));
+    if (val != 0x33)
+        error("DRN2.READ returned unexpected value %"PRIu64, val);
+    if (drain.saw_detached_during_kill)
+        error("DETACH ran prematurely before READ returned");
+    if (!drain.detached)
+        error("deferred DETACH did not run after READ returned");
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        drn2_dev, DRAIN_ADDRESS_SPACE, drain_test_handler
+    ));
+
+    condvar_free(&drain.cv);
+    mutex_free(&drain.lock);
     work_threads_stop();
 }
 
