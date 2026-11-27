@@ -265,8 +265,14 @@ UACPI_ALWAYS_ERROR_FOR_REDUCED_HARDWARE(
  * Attempt to acquire the global lock for 'timeout' milliseconds.
  * 0xFFFF implies infinite wait.
  *
+ * The thread that holds the global lock, through an earlier call or through
+ * AML it is evaluating, may acquire it again without blocking. Every
+ * successful call must be matched by a uacpi_release_global_lock() on the
+ * same thread.
+ *
  * On success, 'out_seq' is set to a unique sequence number for the current
- * acquire transaction. This number is used for validation during release.
+ * acquire transaction (reused across nested acquires while the lock remains
+ * held). This number is used for validation during release.
  */
 uacpi_status uacpi_acquire_global_lock(uacpi_u16 timeout, uacpi_u32 *out_seq);
 uacpi_status uacpi_release_global_lock(uacpi_u32 seq);

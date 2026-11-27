@@ -147,47 +147,6 @@ uacpi_status uacpi_acquire_native_mutex_with_timeout(
     return ret;
 }
 
-uacpi_status uacpi_acquire_global_lock(uacpi_u16 timeout, uacpi_u32 *out_seq)
-{
-    uacpi_status ret;
-
-    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
-
-    if (uacpi_unlikely(out_seq == UACPI_NULL))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-
-    ret = uacpi_acquire_native_mutex_with_timeout(
-        g_uacpi_rt_ctx.global_lock_mutex->handle, timeout
-    );
-    if (ret != UACPI_STATUS_OK)
-        return ret;
-
-    ret = uacpi_acquire_global_lock_from_firmware();
-    if (uacpi_unlikely_error(ret)) {
-        uacpi_release_native_mutex(g_uacpi_rt_ctx.global_lock_mutex->handle);
-        return ret;
-    }
-
-    *out_seq = ++g_uacpi_rt_ctx.global_lock_seq_num;
-    g_uacpi_rt_ctx.global_lock_acquired = UACPI_TRUE;
-    return UACPI_STATUS_OK;
-}
-
-uacpi_status uacpi_release_global_lock(uacpi_u32 seq)
-{
-    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
-
-    if (uacpi_unlikely(!g_uacpi_rt_ctx.global_lock_acquired ||
-                       seq != g_uacpi_rt_ctx.global_lock_seq_num))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-
-    g_uacpi_rt_ctx.global_lock_acquired = UACPI_FALSE;
-    uacpi_release_global_lock_to_firmware();
-    uacpi_release_native_mutex(g_uacpi_rt_ctx.global_lock_mutex->handle);
-
-    return UACPI_STATUS_OK;
-}
-
 uacpi_bool uacpi_this_thread_owns_aml_mutex(uacpi_mutex *mutex)
 {
     uacpi_thread_id id;
@@ -196,7 +155,14 @@ uacpi_bool uacpi_this_thread_owns_aml_mutex(uacpi_mutex *mutex)
     return id == uacpi_kernel_get_thread_id();
 }
 
-uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex *mutex, uacpi_u16 timeout)
+enum acquire_from {
+    ACQUIRE_FROM_AML = 0,
+    ACQUIRE_FROM_CLIENT,
+};
+
+static uacpi_status acquire_aml_mutex(
+    uacpi_mutex *mutex, uacpi_u16 timeout, enum acquire_from from
+)
 {
     uacpi_thread_id this_id;
     uacpi_status ret = UACPI_STATUS_OK;
@@ -215,7 +181,9 @@ uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex *mutex, uacpi_u16 timeout)
         return ret;
     }
 
-    uacpi_namespace_write_unlock();
+    if (from == ACQUIRE_FROM_AML)
+        uacpi_namespace_write_unlock();
+
     ret = uacpi_acquire_native_mutex_with_timeout(mutex->handle, timeout);
     if (ret != UACPI_STATUS_OK)
         goto out;
@@ -232,8 +200,14 @@ uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex *mutex, uacpi_u16 timeout)
     mutex->depth = 1;
 
 out:
-    uacpi_namespace_write_lock();
+    if (from == ACQUIRE_FROM_AML)
+        uacpi_namespace_write_lock();
     return ret;
+}
+
+uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex *mutex, uacpi_u16 timeout)
+{
+    return acquire_aml_mutex(mutex, timeout, ACQUIRE_FROM_AML);
 }
 
 uacpi_status uacpi_release_aml_mutex(uacpi_mutex *mutex)
@@ -248,6 +222,43 @@ uacpi_status uacpi_release_aml_mutex(uacpi_mutex *mutex)
     uacpi_release_native_mutex(mutex->handle);
 
     return UACPI_STATUS_OK;
+}
+
+uacpi_status uacpi_acquire_global_lock(uacpi_u16 timeout, uacpi_u32 *out_seq)
+{
+    uacpi_status ret;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(out_seq == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    ret = acquire_aml_mutex(
+        g_uacpi_rt_ctx.global_lock_mutex, timeout, ACQUIRE_FROM_CLIENT
+    );
+    if (ret != UACPI_STATUS_OK)
+        return ret;
+
+    if (g_uacpi_rt_ctx.global_lock_public_depth++ == 0)
+        ++g_uacpi_rt_ctx.global_lock_seq_num;
+
+    *out_seq = g_uacpi_rt_ctx.global_lock_seq_num;
+    return UACPI_STATUS_OK;
+}
+
+uacpi_status uacpi_release_global_lock(uacpi_u32 seq)
+{
+    uacpi_mutex *mutex = g_uacpi_rt_ctx.global_lock_mutex;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(!uacpi_this_thread_owns_aml_mutex(mutex) ||
+                       g_uacpi_rt_ctx.global_lock_public_depth == 0 ||
+                       seq != g_uacpi_rt_ctx.global_lock_seq_num))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    g_uacpi_rt_ctx.global_lock_public_depth--;
+    return uacpi_release_aml_mutex(mutex);
 }
 
 uacpi_status uacpi_recursive_lock_init(struct uacpi_recursive_lock *lock)
