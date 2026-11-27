@@ -1631,6 +1631,269 @@ void test_opregion_concurrency(void)
     work_threads_stop();
 }
 
+static uacpi_status reg_opregions_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+    case UACPI_REGION_OP_WRITE:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+
+        rw->value = 0x42;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static void check_int_path(const char *path, uacpi_u64 expected)
+{
+    uacpi_u64 val = 0;
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, path, &val));
+    if (val != expected) {
+        error(
+            "%s: expected %"PRIu64", got %"PRIu64,
+            path, expected, val
+        );
+    }
+}
+
+void test_reg_opregions(void)
+{
+    uacpi_namespace_node *root, *sb, *ec0, *eco1, *dev1, *pwr0;
+    uacpi_namespace_node *orph, *oemd, *oemr, *gpo0, *alld;
+    uacpi_status st;
+    uacpi_u64 val = 0;
+
+    root = uacpi_namespace_root();
+    sb = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_SB);
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.EC0", &ec0));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.ECO1", &eco1));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.DEV1", &dev1));
+    ensure_ok_status(
+        uacpi_namespace_node_find(UACPI_NULL, "\\_SB.DEV1.PWR0", &pwr0)
+    );
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.ORPH", &orph));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.OEMD", &oemd));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.OEMR", &oemr));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.GPO0", &gpo0));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.ALLD", &alld));
+
+    // Parameter validation
+    st = uacpi_reg_opregions(
+        UACPI_NULL, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1
+    );
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT for NULL scope");
+
+    st = uacpi_reg_opregions(
+        root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 0
+    );
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT for max_depth == 0");
+
+    // Spaces that don't need _REG succeed immediately
+    ensure_ok_status(
+        uacpi_reg_opregions(root, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY, 1)
+    );
+
+    // No EC handler installed yet, must return NO_HANDLER and not run _REG
+    st = uacpi_reg_opregions(
+        ec0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER before EC handler install");
+
+    st = uacpi_reg_opregions(
+        eco1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER for orphan EC before handler install");
+
+    check_int_path("\\_SB.EC0.CONS", 0);
+    check_int_path("\\_SB.ECO1.CONS", 0);
+
+    /*
+     * Install EC handler at the root without running any _REG methods, even
+     * though the namespace is already loaded and initialized.
+     */
+    ensure_ok_status(uacpi_install_address_space_handler_no_reg(
+        root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        reg_opregions_handler, UACPI_NULL
+    ));
+
+    // Nothing should have had _REG executed yet
+    check_int_path("\\RCON", 0);
+    check_int_path("\\_SB.SCON", 0);
+    check_int_path("\\_SB.EC0.CONS", 0);
+    check_int_path("\\_SB.EC0.SUB0.CONS", 0);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.CONS", 0);
+    check_int_path("\\_SB.ECO1.CONS", 0);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 0);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 0);
+    check_int_path("\\_SB.ORPH.CONS", 0);
+    check_int_path("\\_SB.ABSN.CONS", 0);
+    check_int_path("\\_SB.ABSN.CHLD.CONS", 0);
+
+    // The handler itself is already connected and usable
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\_SB.EC0.READ", &val));
+    if (val != 0x42)
+        error("EC read after no-reg install returned unexpected value %"PRIu64, val);
+
+    // 1. EC's own scope at unlimited depth via ancestor (root) handler
+    ensure_ok_status(uacpi_reg_opregions(
+        ec0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    ));
+    check_int_path("\\_SB.EC0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.CONS", 1);
+    check_int_path("\\RCON", 0);
+    check_int_path("\\_SB.SCON", 0);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+    check_int_path("\\_SB.ABSN.CONS", 0);
+
+    // Calling again on already-registered regions is a no-op
+    ensure_ok_status(uacpi_reg_opregions(
+        ec0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    ));
+    check_int_path("\\_SB.EC0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.CONS", 1);
+
+    // 2. Orphan EC _REG on an EC with no EmbeddedControl regions
+    ensure_ok_status(uacpi_reg_opregions(
+        eco1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    ));
+    check_int_path("\\_SB.ECO1.CONS", 1);
+
+    // 3. Depth-1 on root (\) and non-device scope (\_SB)
+    ensure_ok_status(
+        uacpi_reg_opregions(root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\RCON", 1);
+    check_int_path("\\_SB.SCON", 0);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(sb, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.SCON", 1);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+    check_int_path("\\_SB.ABSN.CONS", 0);
+
+    // 4. Depth-1 on DEV1, then PowerResource scope PWR0, then depth-2 on DEV1
+    ensure_ok_status(
+        uacpi_reg_opregions(dev1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.DEV1.CONS", 1);
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 0);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(pwr0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 1);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(dev1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 2)
+    );
+    check_int_path("\\_SB.DEV1.CONS", 1);
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 1);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 1);
+
+    // 5. Non-EC device with an orphan EC _REG at depth 1
+    ensure_ok_status(
+        uacpi_reg_opregions(orph, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.ORPH.CONS", 1);
+
+    // Absent device ABSN and its child were skipped and never got _REG
+    check_int_path("\\_SB.ABSN.CONS", 0);
+    check_int_path("\\_SB.ABSN.CHLD.CONS", 0);
+
+    // 6. Non-EC/GPIO space does NOT run orphan _REG, only real regions
+    ensure_ok_status(uacpi_install_address_space_handler_no_reg(
+        root, (uacpi_address_space)0x83, reg_opregions_handler, UACPI_NULL
+    ));
+    check_int_path("\\_SB.OEMD.CONS", 0);
+    check_int_path("\\_SB.OEMR.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(oemd, (uacpi_address_space)0x83, 1));
+    check_int_path("\\_SB.OEMD.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(oemr, (uacpi_address_space)0x83, 1));
+    check_int_path("\\_SB.OEMR.CONS", 1);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        root, (uacpi_address_space)0x83, reg_opregions_handler
+    ));
+    check_int_path("\\_SB.OEMR.DISS", 1);
+
+    // 7. GPIO no-reg install + orphan _REG
+    st = uacpi_reg_opregions(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO, 1
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER before GPIO handler install");
+    check_int_path("\\_SB.GPO0.CONS", 0);
+
+    ensure_ok_status(uacpi_install_address_space_handler_no_reg(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO,
+        reg_opregions_handler, UACPI_NULL
+    ));
+    check_int_path("\\_SB.GPO0.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO, 1
+    ));
+    check_int_path("\\_SB.GPO0.CONS", 1);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO, reg_opregions_handler
+    ));
+
+    /*
+     * 8. An EC further down only gets its orphan _REG executed once its own
+     * regions would be within reach, here by uacpi_reg_all_opregions() on a
+     * device that only has the root handler.
+     */
+    ensure_ok_status(
+        uacpi_reg_opregions(alld, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 2)
+    );
+    check_int_path("\\_SB.ALLD.SUB0.ECO2.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_all_opregions(alld, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER)
+    );
+    check_int_path("\\_SB.ALLD.SUB0.ECO2.CONS", 1);
+
+    /*
+     * Uninstall root EC handler: _REG(3, 0) must run for every connected
+     * region and must NOT run for the skipped absent device subtree.
+     */
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, reg_opregions_handler
+    ));
+    check_int_path("\\RDIS", 1);
+    check_int_path("\\_SB.SDIS", 1);
+    check_int_path("\\_SB.EC0.DISS", 1);
+    check_int_path("\\_SB.EC0.SUB0.DISS", 1);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.DISS", 1);
+    check_int_path("\\_SB.DEV1.DISS", 1);
+    check_int_path("\\_SB.DEV1.PWR0.DISS", 1);
+    check_int_path("\\_SB.DEV1.CHLD.DISS", 1);
+    check_int_path("\\_SB.ABSN.DISS", 0);
+    check_int_path("\\_SB.ABSN.CHLD.DISS", 0);
+}
+
 void test_bad_checksum_tables(void)
 {
     // A zero checksum doesn't make this header sum up to zero
