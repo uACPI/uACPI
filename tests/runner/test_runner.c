@@ -43,6 +43,7 @@ static const struct api_test {
     { "check-object-api-works", test_object_api, 0 },
     { "check-address-spaces-work", test_address_spaces, 0 },
     { "check-global-lock-nesting", test_global_lock_nesting, 0 },
+    { "check-opregion-concurrency", test_opregion_concurrency, 0 },
     { "check-notify-install-handles-oom", test_notify_install_oom, 0 },
     { "check-notify-handlers-dont-deadlock", test_notify_handlers_vs_work, 0 },
     { "check-event-api-doesnt-deadlock", test_event_api_vs_work, 0 },
