@@ -1,4 +1,5 @@
 #include "helpers.h"
+#include "os.h"
 #include "tests.h"
 #include <inttypes.h>
 #include <string.h>
@@ -877,10 +878,71 @@ void test_address_spaces(void)
     uacpi_object_unref(arg);
 }
 
+struct gl_probe_ctx {
+    uacpi_u32 release_seq;
+    bool try_release;
+    uacpi_status acquire_st;
+    uacpi_status release_st;
+};
+
+static void gl_probe_thread(void *opaque)
+{
+    struct gl_probe_ctx *ctx = opaque;
+    uacpi_u32 seq = 0;
+
+    if (ctx->try_release)
+        ctx->release_st = uacpi_release_global_lock(ctx->release_seq);
+
+    ctx->acquire_st = uacpi_acquire_global_lock(0, &seq);
+    if (ctx->acquire_st == UACPI_STATUS_OK)
+        ensure_ok_status(uacpi_release_global_lock(seq));
+}
+
+static uacpi_status probe_global_lock_from_other_thread(
+    bool try_release, uacpi_u32 release_seq, uacpi_status *out_release_st
+)
+{
+    struct gl_probe_ctx ctx = { 0 };
+    thread_t thread;
+
+    ctx.try_release = try_release;
+    ctx.release_seq = release_seq;
+
+    thread_create(&thread, gl_probe_thread, &ctx);
+    thread_join(&thread);
+
+    if (out_release_st != NULL)
+        *out_release_st = ctx.release_st;
+
+    return ctx.acquire_st;
+}
+
+struct aml_mutex_probe_ctx {
+    uacpi_u64 acquired;
+};
+
+static void aml_mutex_probe_thread(void *opaque)
+{
+    struct aml_mutex_probe_ctx *ctx = opaque;
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MTRY", &ctx->acquired));
+}
+
+static bool probe_aml_mutex_from_other_thread(void)
+{
+    struct aml_mutex_probe_ctx ctx = { 0 };
+    thread_t thread;
+
+    thread_create(&thread, aml_mutex_probe_thread, &ctx);
+    thread_join(&thread);
+
+    return ctx.acquired != 0;
+}
+
 void test_global_lock(void)
 {
-    uacpi_status st;
-    uacpi_u32 seq, next_seq;
+    uacpi_status st, rel_st;
+    uacpi_u32 seq, seq2, seq3, next_seq;
 
     st = uacpi_acquire_global_lock(0xFFFF, &seq);
     ensure_ok_status(st);
@@ -905,6 +967,262 @@ void test_global_lock(void)
 
     st = uacpi_release_global_lock(next_seq);
     ensure_ok_status(st);
+
+    // Nested public acquires on the same thread reuse the same sequence number
+    st = uacpi_acquire_global_lock(0xFFFF, &seq);
+    ensure_ok_status(st);
+    st = uacpi_acquire_global_lock(0, &seq2);
+    ensure_ok_status(st);
+    st = uacpi_acquire_global_lock(0, &seq3);
+    ensure_ok_status(st);
+
+    if (seq2 != seq || seq3 != seq)
+        error("nested global lock acquires returned different sequence numbers");
+
+    st = uacpi_release_global_lock(seq);
+    ensure_ok_status(st);
+    st = uacpi_release_global_lock(seq2);
+    ensure_ok_status(st);
+    st = uacpi_release_global_lock(seq3);
+    ensure_ok_status(st);
+
+    st = uacpi_release_global_lock(seq);
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("released nested global lock too many times");
+
+    // Verify ownership & cross-thread behavior with threads active
+    work_threads_start();
+
+    st = uacpi_acquire_global_lock(0xFFFF, &seq);
+    ensure_ok_status(st);
+    st = uacpi_acquire_global_lock(0, &seq2);
+    ensure_ok_status(st);
+
+    // Non-owner thread must neither release nor acquire the lock
+    rel_st = UACPI_STATUS_OK;
+    st = probe_global_lock_from_other_thread(true, seq, &rel_st);
+    if (rel_st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("non-owner thread released the global lock");
+    if (st != UACPI_STATUS_TIMEOUT)
+        error("other thread acquired held global lock");
+
+    // Releasing one level must still keep the lock held
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    st = probe_global_lock_from_other_thread(false, 0, NULL);
+    if (st != UACPI_STATUS_TIMEOUT)
+        error("global lock released before outermost public release");
+
+    // Outermost release makes it available again
+    ensure_ok_status(uacpi_release_global_lock(seq2));
+    st = probe_global_lock_from_other_thread(false, 0, NULL);
+    ensure_ok_status(st);
+
+    work_threads_stop();
+}
+
+struct glk_ec_ctx {
+    bool try_extra_release;
+    bool saw_access;
+};
+
+static uacpi_status glk_ec_handler(uacpi_region_op op, uacpi_handle op_data)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ:
+    case UACPI_REGION_OP_WRITE: {
+        uacpi_region_rw_data *rw = op_data;
+        struct glk_ec_ctx *ctx = rw->handler_context;
+        uacpi_status st;
+        uacpi_u32 seq;
+
+        // Honor _GLK = 1 by acquiring the global lock around every EC access
+        st = uacpi_acquire_global_lock(0xFFFF, &seq);
+        if (st != UACPI_STATUS_OK)
+            return st;
+
+        // Another thread must see the global lock as held
+        if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+            UACPI_STATUS_TIMEOUT)
+            error("global lock was not held inside EC handler");
+
+        if (op == UACPI_REGION_OP_READ)
+            rw->value = 0x5A;
+
+        st = uacpi_release_global_lock(seq);
+        if (st != UACPI_STATUS_OK)
+            return st;
+
+        /*
+         * If AML holds the global lock around this access, an extra release
+         * from the public API must fail and leave AML's hold intact.
+         */
+        if (ctx->try_extra_release) {
+            if (uacpi_release_global_lock(seq) != UACPI_STATUS_INVALID_ARGUMENT)
+                error("extra public release stole AML's global lock hold");
+
+            if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+                UACPI_STATUS_TIMEOUT)
+                error("AML's global lock hold was dropped by extra release");
+        }
+
+        ctx->saw_access = true;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static uacpi_status nested_mutex_oem_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+        uacpi_u64 val = 0;
+
+        /*
+         * Inner execution_context acquiring & releasing MUT0 already held by
+         * MOUT
+         */
+        ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MIN1", &val));
+        if (!val)
+            error("MIN1 failed to acquire already-owned MUT0");
+
+        if (probe_aml_mutex_from_other_thread())
+            error("MIN1 dropped outer MOUT's hold on MUT0");
+
+        // Inner execution_context leaking MUT0 must only unwind its own holds
+        ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MIN2", &val));
+        if (!val)
+            error("MIN2 failed to acquire already-owned MUT0");
+
+        if (probe_aml_mutex_from_other_thread())
+            error("MIN2 teardown dropped outer MOUT's hold on MUT0");
+
+        rw->value = 0xA5;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+void test_global_lock_nesting(void)
+{
+    uacpi_namespace_node *ec_dev;
+    struct glk_ec_ctx ec_ctx = { 0 };
+    uacpi_status st;
+    uacpi_u64 val = 0;
+    uacpi_u32 seq;
+
+    work_threads_start();
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\EC0", &ec_dev));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        glk_ec_handler, &ec_ctx
+    ));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        uacpi_namespace_root(), (uacpi_address_space)0x82,
+        nested_mutex_oem_handler, UACPI_NULL
+    ));
+
+    // 1. AML Lock field -> EC handler acquires/releases global lock
+    ec_ctx.try_extra_release = true;
+    ec_ctx.saw_access = false;
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RLCK", &val));
+    if (!ec_ctx.saw_access || val != 0x5A)
+        error("Lock field EC read returned unexpected result");
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 2. AML Acquire(\_GL) -> NoLock EC field -> EC handler acquires/releases
+    ec_ctx.try_extra_release = true;
+    ec_ctx.saw_access = false;
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RGLK", &val));
+    if (!ec_ctx.saw_access || val != 0x5A)
+        error("Acquire(\\_GL) + NoLock EC read returned unexpected result");
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 3. Public acquire -> AML Lock field -> EC handler acquires/releases
+    ec_ctx.try_extra_release = false;
+    ec_ctx.saw_access = false;
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RLCK", &val));
+    if (!ec_ctx.saw_access || val != 0x5A)
+        error("public acquire + Lock field EC read returned unexpected result");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("global lock was dropped while outer public acquire was still held");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    /*
+     * 4. Public acquire -> AML Acquire(\_GL) + Release(\_GL) must not leak
+     * depth
+     */
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\ACRL", &val));
+    if (!val)
+        error("ACRL failed to acquire \\_GL under outer public acquire");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("ACRL dropped outer public global lock hold");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    st = probe_global_lock_from_other_thread(false, 0, NULL);
+    if (st != UACPI_STATUS_OK)
+        error("ACRL leaked global lock depth (probe returned %s)",
+              uacpi_status_to_string(st));
+
+    /*
+     * 5. Public acquire -> AML leaks Acquire(\_GL) x2, teardown unwinds only
+     * AML
+     */
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\LEAK", &val));
+    if (!val)
+        error("LEAK failed to acquire \\_GL under outer public acquire");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("LEAK teardown dropped outer public global lock hold");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 6. Public acquire -> unpaired AML Release(\_GL) must not drop outer hold
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\UREL", &val));
+    if (!val)
+        error("UREL failed");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("unpaired AML Release(\\_GL) dropped outer public global lock hold");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 7. Nested uacpi_eval() acquiring/releasing/leaking a regular AML mutex
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MOUT", &val));
+    if (val != 0xA5)
+        error("MOUT returned unexpected value %"PRIu64, val);
+    if (!probe_aml_mutex_from_other_thread())
+        error("MUT0 remained locked after nested uacpi_eval()");
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        uacpi_namespace_root(), (uacpi_address_space)0x82,
+        nested_mutex_oem_handler
+    ));
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        glk_ec_handler
+    ));
+
+    work_threads_stop();
 }
 
 void test_bad_checksum_tables(void)
