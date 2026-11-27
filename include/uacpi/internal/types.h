@@ -68,6 +68,10 @@ typedef struct uacpi_address_space_handler {
     uacpi_handle user_context;
     struct uacpi_address_space_handler *next;
     struct uacpi_operation_region *regions;
+
+    // In-flight calls, and teardowns that are not done by install/uninstall
+    uacpi_size active_users;
+
     uacpi_u16 space;
 
 #define UACPI_ADDRESS_SPACE_HANDLER_DEFAULT (1 << 0)
@@ -124,6 +128,17 @@ typedef struct uacpi_operation_region {
     uacpi_u8 state_flags;
     uacpi_u64 offset;
     uacpi_u64 length;
+
+    // In-flight calls to the handler
+    uacpi_size active_calls;
+
+    /*
+     * Set if the region was taken away by AML while there were calls in
+     * flight, detached by whoever finishes last.
+     */
+    uacpi_address_space_handler *detach_handler;
+    uacpi_namespace_node *detach_node;
+    uacpi_handle detach_context;
 
     union {
         // If space == TABLE_DATA

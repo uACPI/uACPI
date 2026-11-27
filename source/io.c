@@ -205,20 +205,107 @@ static uacpi_bool field_unit_needs_global_lock(uacpi_field_unit *field)
     }
 }
 
-/*
- * Both the global lock and the opregion lock are held for the duration of
- * an entire field transaction (that is, across every hardware access it
- * decomposes into) instead of individual data accesses:
- * - The global lock protects fields shared with firmware (e.g. SMM), which
- *   expects multi-datum accesses and read-modify-writes to be atomic.
- * - The opregion lock makes the index/bank selection register writes atomic
- *   with respect to the data accesses that rely on them, which could
- *   otherwise interleave with IO done by other threads, as every other lock
- *   is dropped around address space handler invocations.
- */
-static uacpi_status lock_field_unit_transaction(uacpi_field_unit *field)
+static uacpi_bool opregion_uses_default_handler(uacpi_namespace_node *node)
+{
+    uacpi_object *obj;
+    uacpi_operation_region *region;
+
+    obj = uacpi_namespace_node_get_object_typed(
+        node, UACPI_OBJECT_OPERATION_REGION_BIT
+    );
+    if (uacpi_unlikely(obj == UACPI_NULL))
+        return UACPI_FALSE;
+
+    region = obj->op_region;
+    if (region->handler == UACPI_NULL)
+        return UACPI_FALSE;
+
+    return uacpi_address_space_handler_is_default(region->handler);
+}
+
+static uacpi_bool field_unit_uses_default_handlers(uacpi_field_unit *field)
+{
+    switch (field->kind) {
+    case UACPI_FIELD_UNIT_KIND_NORMAL:
+        return opregion_uses_default_handler(field->region);
+    case UACPI_FIELD_UNIT_KIND_INDEX:
+        return field_unit_uses_default_handlers(field->index) &&
+               field_unit_uses_default_handlers(field->data);
+    case UACPI_FIELD_UNIT_KIND_BANK:
+        return opregion_uses_default_handler(field->bank_region) &&
+               field_unit_uses_default_handlers(field->bank_selection);
+    default:
+        return UACPI_FALSE;
+    }
+}
+
+static uacpi_status maybe_attach_default_opregion(uacpi_namespace_node *node)
 {
     uacpi_status ret;
+
+    if (!opregion_uses_default_handler(node))
+        return UACPI_STATUS_OK;
+
+    ret = uacpi_opregion_attach(node);
+    if (uacpi_unlikely_error(ret))
+        uacpi_trace_region_error(node, "unable to attach", ret);
+
+    return ret;
+}
+
+/*
+ * Default PCI_Config attach evaluates AML (_HID/_CID/_SEG/_BBN/_ADR), so
+ * attach default regions before taking the opregion transaction lock.
+ */
+static uacpi_status field_unit_maybe_attach_default_regions(
+    uacpi_field_unit *field
+)
+{
+    uacpi_status ret;
+
+    switch (field->kind) {
+    case UACPI_FIELD_UNIT_KIND_NORMAL:
+        return maybe_attach_default_opregion(field->region);
+    case UACPI_FIELD_UNIT_KIND_INDEX:
+        ret = field_unit_maybe_attach_default_regions(field->index);
+        if (uacpi_unlikely_error(ret))
+            return ret;
+        return field_unit_maybe_attach_default_regions(field->data);
+    case UACPI_FIELD_UNIT_KIND_BANK:
+        ret = field_unit_maybe_attach_default_regions(field->bank_selection);
+        if (uacpi_unlikely_error(ret))
+            return ret;
+        return maybe_attach_default_opregion(field->bank_region);
+    default:
+        return UACPI_STATUS_OK;
+    }
+}
+
+struct field_transaction_lock_state {
+    uacpi_bool global_lock_taken;
+    uacpi_bool opregion_lock_taken;
+};
+
+/*
+ * Hold the global lock (when required by the field's LockRule) and, for
+ * default built-in handlers, the opregion lock across the entire field
+ * transaction (every hardware access it decomposes into):
+ * - The global lock protects fields shared with firmware (e.g. SMM), which
+ *   expects multi-datum accesses and read-modify-writes to be atomic.
+ * - The opregion lock makes index/bank selection register writes and
+ *   multi-datum accesses over built-in handlers (SystemMemory/SystemIO/
+ *   PCI_Config/TableData) atomic without holding any exclusive lock across
+ *   user-installed handlers, which may acquire the global lock, evaluate AML,
+ *   or take their own driver locks.
+ */
+static uacpi_status lock_field_unit_transaction(
+    uacpi_field_unit *field, struct field_transaction_lock_state *state
+)
+{
+    uacpi_status ret = UACPI_STATUS_OK;
+
+    state->global_lock_taken = UACPI_FALSE;
+    state->opregion_lock_taken = UACPI_FALSE;
 
     /*
      * The namespace is unlocked more than once before we're done: while we
@@ -236,28 +323,49 @@ static uacpi_status lock_field_unit_transaction(uacpi_field_unit *field)
         );
         if (uacpi_unlikely_error(ret))
             goto out_unref;
+
+        state->global_lock_taken = UACPI_TRUE;
     }
 
-    ret = uacpi_upgrade_to_opregion_lock();
-    if (uacpi_unlikely_error(ret)) {
-        if (field_unit_needs_global_lock(field))
-            uacpi_release_aml_mutex(g_uacpi_rt_ctx.global_lock_mutex);
+    if (field->bit_length != 0) {
+        ret = field_unit_maybe_attach_default_regions(field);
+        if (uacpi_unlikely_error(ret))
+            goto out_unlock_gl;
+    }
 
-        goto out_unref;
+    if (field_unit_uses_default_handlers(field)) {
+        ret = uacpi_upgrade_to_opregion_lock();
+        if (uacpi_unlikely_error(ret))
+            goto out_unlock_gl;
+
+        /*
+         * The lock upgrade drops the namespace lock, so a driver
+         * might have replaced a default handler in the meantime.
+         */
+        if (field_unit_uses_default_handlers(field))
+            state->opregion_lock_taken = UACPI_TRUE;
+        else
+            uacpi_release_opregion_lock();
     }
 
     return ret;
 
+out_unlock_gl:
+    if (state->global_lock_taken)
+        uacpi_release_aml_mutex(g_uacpi_rt_ctx.global_lock_mutex);
 out_unref:
     uacpi_field_unit_unref(field);
     return ret;
 }
 
-static void unlock_field_unit_transaction(uacpi_field_unit *field)
+static void unlock_field_unit_transaction(
+    uacpi_field_unit *field, struct field_transaction_lock_state *state
+)
 {
-    uacpi_release_opregion_lock();
+    if (state->opregion_lock_taken)
+        uacpi_release_opregion_lock();
 
-    if (field_unit_needs_global_lock(field))
+    if (state->global_lock_taken)
         uacpi_release_aml_mutex(g_uacpi_rt_ctx.global_lock_mutex);
 
     uacpi_field_unit_unref(field);
@@ -564,11 +672,12 @@ uacpi_status uacpi_read_field_unit(
     uacpi_u32 field_byte_length;
     uacpi_bool did_handle;
     uacpi_data_view data_view = { 0 };
+    struct field_transaction_lock_state lock_state;
 
     data_view.data = dst;
     data_view.length = size;
 
-    ret = lock_field_unit_transaction(field);
+    ret = lock_field_unit_transaction(field, &lock_state);
     if (uacpi_unlikely_error(ret))
         return ret;
 
@@ -618,7 +727,7 @@ uacpi_status uacpi_read_field_unit(
     ret = do_read_misaligned_field_unit(field, dst, size);
 
 out:
-    unlock_field_unit_transaction(field);
+    unlock_field_unit_transaction(field, &lock_state);
     return ret;
 }
 
@@ -703,11 +812,12 @@ static uacpi_status write_field_unit(
     uacpi_data_view data_view = { 0 };
     const uacpi_u8 *bytes = src;
     uacpi_size offset;
+    struct field_transaction_lock_state lock_state;
 
     data_view.const_data = src;
     data_view.length = size;
 
-    ret = lock_field_unit_transaction(field);
+    ret = lock_field_unit_transaction(field, &lock_state);
     if (uacpi_unlikely_error(ret))
         return ret;
 
@@ -731,7 +841,7 @@ static uacpi_status write_field_unit(
     }
 
 out:
-    unlock_field_unit_transaction(field);
+    unlock_field_unit_transaction(field, &lock_state);
     return ret;
 }
 
