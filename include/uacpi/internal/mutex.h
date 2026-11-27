@@ -118,6 +118,9 @@ struct uacpi_recursive_lock {
 uacpi_status uacpi_recursive_lock_init(struct uacpi_recursive_lock *lock);
 uacpi_status uacpi_recursive_lock_deinit(struct uacpi_recursive_lock *lock);
 
+uacpi_bool uacpi_this_thread_owns_recursive_lock(
+    struct uacpi_recursive_lock *lock
+);
 uacpi_status uacpi_recursive_lock_acquire(struct uacpi_recursive_lock *lock);
 uacpi_status uacpi_recursive_lock_release(struct uacpi_recursive_lock *lock);
 

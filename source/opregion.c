@@ -12,14 +12,50 @@
 
 struct uacpi_recursive_lock g_opregion_lock;
 
+/*
+ * Serializes handler installation, uninstallation and _REG execution against
+ * each other. Never taken by IO, so it's fine to run AML and handler callbacks
+ * while holding it.
+ */
+static struct uacpi_recursive_lock g_handlers_lock;
+
+/*
+ * Signaled whenever a region or a handler has no more in-flight callbacks.
+ * Only the owner of g_handlers_lock waits for that, so there's at most one
+ * waiter at a time. Both of these are protected by the namespace lock.
+ */
+static uacpi_handle g_drain_event;
+static uacpi_bool g_drain_pending;
+
 uacpi_status uacpi_initialize_opregion(void)
 {
-    return uacpi_recursive_lock_init(&g_opregion_lock);
+    uacpi_status ret;
+
+    ret = uacpi_recursive_lock_init(&g_opregion_lock);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    ret = uacpi_recursive_lock_init(&g_handlers_lock);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    g_drain_event = uacpi_create_native_event();
+    if (uacpi_unlikely(g_drain_event == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    return UACPI_STATUS_OK;
 }
 
 void uacpi_deinitialize_opregion(void)
 {
     uacpi_recursive_lock_deinit(&g_opregion_lock);
+    uacpi_recursive_lock_deinit(&g_handlers_lock);
+
+    if (g_drain_event != UACPI_NULL)
+        uacpi_free_native_event(g_drain_event);
+
+    g_drain_event = UACPI_NULL;
+    g_drain_pending = UACPI_FALSE;
 }
 
 void uacpi_trace_region_error(
@@ -237,6 +273,182 @@ static uacpi_operation_region *find_previous_region_link(
     return parent;
 }
 
+static void wake_drain_waiter(void)
+{
+    if (!g_drain_pending)
+        return;
+
+    g_drain_pending = UACPI_FALSE;
+    uacpi_signal_native_event(g_drain_event);
+}
+
+// Must be called with g_handlers_lock held, see g_drain_event
+static void wait_for_drain(void)
+{
+    g_drain_pending = UACPI_TRUE;
+
+    uacpi_namespace_write_unlock();
+    uacpi_wait_for_native_event(g_drain_event, 0xFFFF);
+    uacpi_namespace_write_lock();
+}
+
+static void handler_drop_user(uacpi_address_space_handler *handler)
+{
+    handler->active_users--;
+    wake_drain_waiter();
+}
+
+static uacpi_status invoke_handler(
+    uacpi_address_space_handler *handler, uacpi_region_op op,
+    uacpi_handle op_data
+)
+{
+    uacpi_status ret;
+
+    uacpi_namespace_write_unlock();
+    ret = handler->callback(op, op_data);
+    uacpi_namespace_write_lock();
+
+    return ret;
+}
+
+struct region_detach {
+    uacpi_address_space_handler *handler;
+    uacpi_namespace_node *node;
+    uacpi_handle region_context;
+
+    uacpi_thread_id thread;
+    struct region_detach *next;
+};
+
+static void begin_detach(
+    struct region_detach *detach, uacpi_address_space_handler *handler,
+    uacpi_namespace_node *node, uacpi_handle region_context
+)
+{
+    detach->handler = handler;
+    detach->node = node;
+    detach->region_context = region_context;
+    detach->thread = uacpi_kernel_get_thread_id();
+
+    uacpi_shareable_ref(handler);
+    uacpi_shareable_ref(node);
+    handler->active_users++;
+
+    detach->next = handler->detaches;
+    handler->detaches = detach;
+}
+
+static void finish_detach(struct region_detach *detach)
+{
+    uacpi_address_space_handler *handler = detach->handler;
+    uacpi_region_detach_data detach_data = { 0 };
+    struct region_detach **link;
+    uacpi_status ret;
+
+    detach_data.region_node = detach->node;
+    detach_data.region_context = detach->region_context;
+    detach_data.handler_context = handler->user_context;
+
+    ret = invoke_handler(handler, UACPI_REGION_OP_DETACH, &detach_data);
+
+    if (uacpi_unlikely_error(ret)) {
+        uacpi_trace_region_error(
+            detach->node, "error during handler detach for", ret
+        );
+    }
+
+    link = &handler->detaches;
+    while (*link != detach)
+        link = &(*link)->next;
+    *link = detach->next;
+
+    handler_drop_user(handler);
+    uacpi_namespace_node_unref(detach->node);
+    uacpi_address_space_handler_unref(handler);
+}
+
+static void do_detach_region(
+    uacpi_address_space_handler *handler, uacpi_namespace_node *node,
+    uacpi_handle region_context
+)
+{
+    struct region_detach detach;
+
+    begin_detach(&detach, handler, node, region_context);
+    finish_detach(&detach);
+}
+
+static uacpi_bool handler_is_busy(uacpi_address_space_handler *handler)
+{
+    uacpi_thread_id this_thread;
+    struct region_detach *detach;
+    uacpi_size num_own = 0;
+
+    this_thread = uacpi_kernel_get_thread_id();
+
+    for (detach = handler->detaches; detach; detach = detach->next) {
+        if (detach->thread == this_thread)
+            num_own++;
+    }
+
+    return handler->active_users > num_own;
+}
+
+static void enter_handler(
+    uacpi_object *obj, uacpi_address_space_handler *handler
+)
+{
+    /*
+     * The handler is invoked with the namespace unlocked, and is free to do
+     * whatever it wants in the meantime, which includes evaluating a method
+     * that gets rid of the region. Keep both of them alive until we're done,
+     * and count the call so that whoever takes the region away waits for it.
+     */
+    uacpi_object_ref(obj);
+    uacpi_shareable_ref(handler);
+    obj->op_region->active_calls++;
+    handler->active_users++;
+}
+
+static void leave_handler(
+    uacpi_object *obj, uacpi_address_space_handler *handler
+)
+{
+    uacpi_operation_region *region = obj->op_region;
+    uacpi_address_space_handler *detach_handler = UACPI_NULL;
+    struct region_detach detach;
+
+    if (--region->active_calls == 0) {
+        detach_handler = region->detach_handler;
+
+        if (uacpi_unlikely(detach_handler != UACPI_NULL)) {
+            begin_detach(
+                &detach, detach_handler, region->detach_node,
+                region->detach_context
+            );
+
+            handler_drop_user(detach_handler);
+            uacpi_namespace_node_unref(region->detach_node);
+            uacpi_address_space_handler_unref(detach_handler);
+
+            region->detach_handler = UACPI_NULL;
+            region->detach_node = UACPI_NULL;
+            region->detach_context = UACPI_NULL;
+        }
+
+        wake_drain_waiter();
+    }
+
+    handler_drop_user(handler);
+
+    if (uacpi_unlikely(detach_handler != UACPI_NULL))
+        finish_detach(&detach);
+
+    uacpi_address_space_handler_unref(handler);
+    uacpi_object_unref(obj);
+}
+
 uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node)
 {
     uacpi_object *obj;
@@ -244,6 +456,8 @@ uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node)
     uacpi_address_space_handler *handler;
     uacpi_status ret;
     uacpi_region_attach_data attach_data = { 0 };
+    struct region_detach detach;
+    uacpi_bool must_undo = UACPI_FALSE;
 
     if (uacpi_namespace_node_is_dangling(node))
         return UACPI_STATUS_NAMESPACE_NODE_DANGLING;
@@ -266,7 +480,7 @@ uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node)
 
     switch (region->space) {
     case UACPI_ADDRESS_SPACE_PCC:
-        if (region->length) {
+        if (region->length && region->internal_buffer == UACPI_NULL) {
             region->internal_buffer = uacpi_kernel_alloc_zeroed(region->length);
             if (uacpi_unlikely(region->internal_buffer == UACPI_NULL))
                 return UACPI_STATUS_OUT_OF_MEMORY;
@@ -287,60 +501,32 @@ uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node)
 
     attach_data.handler_context = handler->user_context;
 
-    /*
-     * The handler is invoked with the namespace unlocked, and is free to do
-     * whatever it wants in the meantime, which includes evaluating a method
-     * that gets rid of the region, as well as uninstalling itself. Keep both
-     * of them alive until we're done.
-     */
-    uacpi_object_ref(obj);
-    uacpi_shareable_ref(handler);
-
-    uacpi_namespace_write_unlock();
-    ret = handler->callback(UACPI_REGION_OP_ATTACH, &attach_data);
-    uacpi_namespace_write_lock();
-
+    enter_handler(obj, handler);
+    ret = invoke_handler(handler, UACPI_REGION_OP_ATTACH, &attach_data);
     if (uacpi_unlikely_error(ret))
         goto out;
 
     if (uacpi_unlikely(region->handler != handler)) {
-        uacpi_region_detach_data detach_data = { 0 };
-
         /*
          * The region was taken away from the handler before it was done
          * attaching it. This is not something that the handler was told
          * about, as the region was not attached at the time, so do it now:
          * a region that was attached is always detached as well.
          */
-        detach_data.region_node = node;
-        detach_data.region_context = attach_data.out_region_context;
-        detach_data.handler_context = handler->user_context;
-
-        uacpi_namespace_write_unlock();
-        handler->callback(UACPI_REGION_OP_DETACH, &detach_data);
-        uacpi_namespace_write_lock();
-
+        must_undo = UACPI_TRUE;
         ret = UACPI_STATUS_NO_HANDLER;
         goto out;
     }
 
     if (uacpi_unlikely(region->state_flags & UACPI_OP_REGION_STATE_ATTACHED)) {
-        uacpi_region_detach_data detach_data = { 0 };
-
         /*
          * The region was attached once more in the meantime, which is what
          * happens if the handler ends up accessing the region that it's still
-         * in the middle of attaching. It only gets to be attached once, and
-         * that one was there first, so this is the one to be undone.
+         * in the middle of attaching, or if another thread attached it first.
+         * It only gets to be attached once, and that one was there first, so
+         * this is the one to be undone.
          */
-        detach_data.region_node = node;
-        detach_data.region_context = attach_data.out_region_context;
-        detach_data.handler_context = handler->user_context;
-
-        uacpi_namespace_write_unlock();
-        handler->callback(UACPI_REGION_OP_DETACH, &detach_data);
-        uacpi_namespace_write_lock();
-
+        must_undo = UACPI_TRUE;
         goto out;
     }
 
@@ -348,8 +534,14 @@ uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node)
     region->user_context = attach_data.out_region_context;
 
 out:
-    uacpi_address_space_handler_unref(handler);
-    uacpi_object_unref(obj);
+    if (uacpi_unlikely(must_undo))
+        begin_detach(&detach, handler, node, attach_data.out_region_context);
+
+    leave_handler(obj, handler);
+
+    if (uacpi_unlikely(must_undo))
+        finish_detach(&detach);
+
     return ret;
 }
 
@@ -369,11 +561,15 @@ enum unreg {
     UNREG_YES,
 };
 
+enum drain {
+    DRAIN_NO = 0,
+    DRAIN_YES,
+};
+
 static void region_uninstall_handler(
-    uacpi_namespace_node *node, enum unreg unreg
+    uacpi_namespace_node *node, enum unreg unreg, enum drain drain
 )
 {
-    uacpi_status ret;
     uacpi_object *obj;
     uacpi_address_space_handler *handler;
     uacpi_operation_region *region, *link;
@@ -418,6 +614,13 @@ out:
     uacpi_object_ref(obj);
 
     /*
+     * This is not done under g_handlers_lock, so make sure that uninstalling
+     * the handler waits for it to be done.
+     */
+    if (drain == DRAIN_NO)
+        handler->active_users++;
+
+    /*
      * This is done while the region still has its handler, as _REG is what
      * lets AML know that it's about to lose access to the region, and is
      * thus its last chance to make use of it.
@@ -435,35 +638,43 @@ out:
     /*
      * The region has no handler as far as anyone else is concerned from this
      * point on, which includes whatever the handler decides to do while it's
-     * detaching it. Note that the region might've only been attached by the
-     * _REG method above, so this is not something to check any earlier.
+     * detaching it. Calls that are already in progress keep using it though.
+     */
+    region->handler = UACPI_NULL;
+
+    if (drain == DRAIN_YES) {
+        while (region->active_calls > 0)
+            wait_for_drain();
+    }
+
+    /*
+     * Note that the region might've only been attached by the _REG method
+     * above, so this is not something to check any earlier.
      */
     was_attached = region->state_flags & UACPI_OP_REGION_STATE_ATTACHED;
-
-    region->handler = UACPI_NULL;
     region->state_flags &= ~UACPI_OP_REGION_STATE_ATTACHED;
 
-    if (was_attached) {
-        uacpi_region_detach_data detach_data = { 0 };
-
-        detach_data.region_node = node;
-        detach_data.region_context = region->user_context;
-        detach_data.handler_context = handler->user_context;
-
+    if (uacpi_unlikely(was_attached && region->active_calls > 0)) {
+        /*
+         * The calls that are still in progress might be made by this very
+         * thread, so they're not waited for. Whoever finishes the last one
+         * detaches the region instead, and is the one to drop our handler
+         * reference and active user. A call that is still attaching the region
+         * undoes that by itself.
+         */
         uacpi_shareable_ref(node);
-        uacpi_namespace_write_unlock();
+        region->detach_handler = handler;
+        region->detach_node = node;
+        region->detach_context = region->user_context;
 
-        ret = handler->callback(UACPI_REGION_OP_DETACH, &detach_data);
-
-        uacpi_namespace_write_lock();
-        uacpi_namespace_node_unref(node);
-
-        if (uacpi_unlikely_error(ret)) {
-            uacpi_trace_region_error(
-                node, "error during handler detach for", ret
-            );
-        }
+        uacpi_object_unref(obj);
+        return;
     }
+
+    if (drain == DRAIN_NO)
+        handler_drop_user(handler);
+    if (was_attached)
+        do_detach_region(handler, node, region->user_context);
 
     uacpi_address_space_handler_unref(handler);
     uacpi_object_unref(obj);
@@ -473,9 +684,12 @@ uacpi_status uacpi_upgrade_to_opregion_lock(void)
 {
     uacpi_status ret;
 
+    if (uacpi_this_thread_owns_recursive_lock(&g_opregion_lock))
+        return uacpi_recursive_lock_acquire(&g_opregion_lock);
+
     /*
      * Drop the namespace lock, and reacquire it after the opregion lock
-     * so we keep the ordering with user API.
+     * so we keep lock ordering consistent.
      */
     uacpi_namespace_write_unlock();
 
@@ -491,12 +705,7 @@ void uacpi_release_opregion_lock(void)
 
 void uacpi_opregion_uninstall_handler(uacpi_namespace_node *node)
 {
-    if (uacpi_unlikely_error(uacpi_upgrade_to_opregion_lock()))
-        return;
-
-    region_uninstall_handler(node, UNREG_YES);
-
-    uacpi_recursive_lock_release(&g_opregion_lock);
+    region_uninstall_handler(node, UNREG_YES, DRAIN_NO);
 }
 
 uacpi_bool uacpi_address_space_handler_is_default(
@@ -517,6 +726,8 @@ struct opregion_iter_ctx {
 
     // The handlers of the device that the above is installed for
     uacpi_address_space_handlers *handlers;
+
+    uacpi_bool must_restart;
 };
 
 static uacpi_bool handler_is_installed(struct opregion_iter_ctx *ctx)
@@ -542,8 +753,15 @@ static uacpi_iteration_decision do_install_or_uninstall_handler(
             return UACPI_ITERATION_DECISION_CONTINUE;
 
         if (ctx->action == OPREGION_ITER_ACTION_INSTALL) {
+            /*
+             * A region that was created while the namespace was unlocked might
+             * have found our handler by itself already.
+             */
+            if (region->handler == ctx->handler)
+                return UACPI_ITERATION_DECISION_CONTINUE;
+
             if (region->handler) {
-                region_uninstall_handler(node, UNREG_NO);
+                region_uninstall_handler(node, UNREG_NO, DRAIN_YES);
 
                 /*
                  * The previous handler was invoked by the above, and might've
@@ -574,23 +792,22 @@ static uacpi_iteration_decision do_install_or_uninstall_handler(
             region_install_handler(region, ctx->handler);
         } else {
             /*
-             * A region that has no handler is not ours to uninstall, and is
-             * nothing to complain about either: it's one that was left this
-             * way by a closer handler that is gone by now, or one that is in
-             * the middle of being detached by whoever has called us.
+             * A region that doesn't have our handler is not ours to uninstall,
+             * and is nothing to complain about either: it's one that was left
+             * this way by a closer handler that is gone by now, one that is in
+             * the middle of being detached by whoever has called us, or one
+             * that was created after our handler was taken off the device.
              */
-            if (region->handler == UACPI_NULL)
+            if (region->handler != ctx->handler)
                 return UACPI_ITERATION_DECISION_CONTINUE;
 
-            if (uacpi_unlikely(region->handler != ctx->handler)) {
-                uacpi_trace_region_error(
-                    node, "handler mismatch for",
-                    UACPI_STATUS_INTERNAL_ERROR
-                );
-                return UACPI_ITERATION_DECISION_CONTINUE;
-            }
+            uacpi_shareable_ref(node);
+            region_uninstall_handler(node, UNREG_YES, DRAIN_YES);
+            ctx->must_restart = uacpi_namespace_node_is_dangling(node);
+            uacpi_namespace_node_unref(node);
 
-            region_uninstall_handler(node, UNREG_YES);
+            if (uacpi_unlikely(ctx->must_restart))
+                return UACPI_ITERATION_DECISION_BREAK;
         }
 
         return UACPI_ITERATION_DECISION_CONTINUE;
@@ -856,13 +1073,13 @@ uacpi_status uacpi_reg_all_opregions(
     if (!space_needs_reg(space))
         return UACPI_STATUS_OK;
 
-    ret = uacpi_recursive_lock_acquire(&g_opregion_lock);
+    ret = uacpi_recursive_lock_acquire(&g_handlers_lock);
     if (uacpi_unlikely_error(ret))
         return ret;
 
     ret = uacpi_namespace_write_lock();
     if (uacpi_unlikely_error(ret)) {
-        uacpi_recursive_lock_release(&g_opregion_lock);
+        uacpi_recursive_lock_release(&g_handlers_lock);
         return ret;
     }
 
@@ -875,7 +1092,7 @@ uacpi_status uacpi_reg_all_opregions(
 
 out:
     uacpi_namespace_write_unlock();
-    uacpi_recursive_lock_release(&g_opregion_lock);
+    uacpi_recursive_lock_release(&g_handlers_lock);
     return ret;
 }
 
@@ -890,13 +1107,13 @@ uacpi_status uacpi_install_address_space_handler_with_flags(
     uacpi_address_space_handler *this_handler, *new_handler;
     struct opregion_iter_ctx iter_ctx;
 
-    ret = uacpi_recursive_lock_acquire(&g_opregion_lock);
+    ret = uacpi_recursive_lock_acquire(&g_handlers_lock);
     if (uacpi_unlikely_error(ret))
         return ret;
 
     ret = uacpi_namespace_write_lock();
     if (uacpi_unlikely_error(ret)) {
-        uacpi_recursive_lock_release(&g_opregion_lock);
+        uacpi_recursive_lock_release(&g_handlers_lock);
         return ret;
     }
 
@@ -912,7 +1129,7 @@ uacpi_status uacpi_install_address_space_handler_with_flags(
         goto out;
     }
 
-    new_handler = uacpi_kernel_alloc(sizeof(*new_handler));
+    new_handler = uacpi_kernel_alloc_zeroed(sizeof(*new_handler));
     if (new_handler == UACPI_NULL) {
         ret = UACPI_STATUS_OUT_OF_MEMORY;
         goto out;
@@ -970,7 +1187,7 @@ out_unref:
     uacpi_address_space_handler_unref(new_handler);
 out:
     uacpi_namespace_write_unlock();
-    uacpi_recursive_lock_release(&g_opregion_lock);
+    uacpi_recursive_lock_release(&g_handlers_lock);
     return ret;
 }
 
@@ -994,13 +1211,13 @@ uacpi_status uacpi_uninstall_address_space_handler(
     uacpi_address_space_handler *this_handler, *prev_handler;
     struct opregion_iter_ctx iter_ctx;
 
-    ret = uacpi_recursive_lock_acquire(&g_opregion_lock);
+    ret = uacpi_recursive_lock_acquire(&g_handlers_lock);
     if (uacpi_unlikely_error(ret))
         return ret;
 
     ret = uacpi_namespace_write_lock();
     if (uacpi_unlikely_error(ret)) {
-        uacpi_recursive_lock_release(&g_opregion_lock);
+        uacpi_recursive_lock_release(&g_handlers_lock);
         return ret;
     }
 
@@ -1048,17 +1265,29 @@ uacpi_status uacpi_uninstall_address_space_handler(
     iter_ctx.handlers = handlers;
     iter_ctx.action = OPREGION_ITER_ACTION_UNINSTALL;
 
-    uacpi_namespace_do_for_each_child(
-        device_node, do_install_or_uninstall_handler, UACPI_NULL,
-        UACPI_OBJECT_ANY_BIT, UACPI_MAX_DEPTH_ANY, UACPI_SHOULD_LOCK_NO,
-        UACPI_PERMANENT_ONLY_NO, &iter_ctx
-    );
+    do {
+        iter_ctx.must_restart = UACPI_FALSE;
+
+        uacpi_namespace_do_for_each_child(
+            device_node, do_install_or_uninstall_handler, UACPI_NULL,
+            UACPI_OBJECT_ANY_BIT, UACPI_MAX_DEPTH_ANY, UACPI_SHOULD_LOCK_NO,
+            UACPI_PERMANENT_ONLY_NO, &iter_ctx
+        );
+    } while (uacpi_unlikely(iter_ctx.must_restart));
+
+    /*
+     * The regions that are being torn down by AML, or are no longer in the
+     * namespace at all, are not seen above. Wait for whatever they're still
+     * doing with the handler.
+     */
+    while (handler_is_busy(this_handler))
+        wait_for_drain();
 
     uacpi_address_space_handler_unref(this_handler);
 
 out:
     uacpi_namespace_write_unlock();
-    uacpi_recursive_lock_release(&g_opregion_lock);
+    uacpi_recursive_lock_release(&g_handlers_lock);
     return ret;
 }
 
@@ -1066,15 +1295,13 @@ uacpi_status uacpi_initialize_opregion_node(uacpi_namespace_node *node)
 {
     uacpi_status ret;
     uacpi_namespace_node *parent = node->parent;
+    uacpi_object *obj;
     uacpi_operation_region *region;
     uacpi_address_space_handlers *handlers;
     uacpi_address_space_handler *handler;
 
-    ret = uacpi_upgrade_to_opregion_lock();
-    if (uacpi_unlikely_error(ret))
-        return ret;
-
-    region = uacpi_namespace_node_get_object(node)->op_region;
+    obj = uacpi_namespace_node_get_object(node);
+    region = obj->op_region;
     ret = UACPI_STATUS_NOT_FOUND;
 
     while (parent) {
@@ -1093,18 +1320,22 @@ uacpi_status uacpi_initialize_opregion_node(uacpi_namespace_node *node)
     }
 
     if (ret != UACPI_STATUS_OK)
-        goto out;
+        return ret;
     if (!space_needs_reg(region->space))
-        goto out;
+        return ret;
     if (uacpi_get_current_init_level() < UACPI_INIT_LEVEL_NAMESPACE_LOADED)
-        goto out;
+        return ret;
+
+    uacpi_object_ref(obj);
 
     if (run_reg(node->parent, region->space, ACPI_REG_CONNECT) !=
-        UACPI_STATUS_NOT_FOUND)
-        region->state_flags |= UACPI_OP_REGION_STATE_REG_EXECUTED;
+        UACPI_STATUS_NOT_FOUND) {
+        // The handler might've been uninstalled while _REG was running
+        if (region->handler != UACPI_NULL)
+            region->state_flags |= UACPI_OP_REGION_STATE_REG_EXECUTED;
+    }
 
-out:
-    uacpi_recursive_lock_release(&g_opregion_lock);
+    uacpi_object_unref(obj);
     return ret;
 }
 
@@ -1200,6 +1431,13 @@ uacpi_status uacpi_dispatch_opregion_io(
     region = obj->op_region;
     space = region->space;
     handler = region->handler;
+
+    /*
+     * Attaching might've dropped the namespace lock after the region was
+     * attached, which is when it could've been taken away from the handler.
+     */
+    if (uacpi_unlikely(handler == UACPI_NULL))
+        return UACPI_STATUS_NO_HANDLER;
 
     abs_offset = region->offset + offset;
     offset_end += field->access_width_bytes;
@@ -1325,13 +1563,9 @@ uacpi_status uacpi_dispatch_opregion_io(
         break;
     }
 
-    uacpi_object_ref(obj);
-    uacpi_namespace_write_unlock();
-
-    ret = handler->callback(op, &handler_data);
-
-    uacpi_namespace_write_lock();
-    uacpi_object_unref(obj);
+    enter_handler(obj, handler);
+    ret = invoke_handler(handler, op, &handler_data);
+    leave_handler(obj, handler);
 
 io_done:
     if (uacpi_unlikely_error(ret)) {

@@ -15,6 +15,12 @@ extern "C" {
  * type 'space' underneath 'device_node'. Note that this recursion stops as
  * soon as another device node that already has an address space handler of
  * this type installed is encountered.
+ *
+ * NOTE:
+ * - The handler may be invoked from several threads at the same time, for the
+ *   same region as well as for different ones
+ * - This must not be called from the READ, WRITE or ATTACH callback of an
+ *   address space handler, or with the global lock held
  */
 uacpi_status uacpi_install_address_space_handler(
     uacpi_namespace_node *device_node, enum uacpi_address_space space,
@@ -23,11 +29,16 @@ uacpi_status uacpi_install_address_space_handler(
 
 /**
  * Uninstall a handler of type 'space' previously installed to a device node.
+ * The handler is guaranteed to not be running, and to never be invoked again
+ * once this function returns.
  *
  * 'handler' must be the handler that is currently installed there, otherwise
  * nothing is uninstalled, and UACPI_STATUS_INVALID_ARGUMENT is returned. This
  * makes sure that a handler that was installed by somebody else in the
  * meantime is not uninstalled by mistake.
+ *
+ * NOTE: must not be called from the READ, WRITE or ATTACH callback of an
+ *       address space handler, or with the global lock held.
  */
 uacpi_status uacpi_uninstall_address_space_handler(
     uacpi_namespace_node *device_node, enum uacpi_address_space space,

@@ -304,6 +304,16 @@ uacpi_status uacpi_recursive_lock_deinit(struct uacpi_recursive_lock *lock)
     return UACPI_STATUS_OK;
 }
 
+uacpi_bool uacpi_this_thread_owns_recursive_lock(
+    struct uacpi_recursive_lock *lock
+)
+{
+    uacpi_thread_id id;
+
+    id = UACPI_ATOMIC_LOAD_THREAD_ID(&lock->owner);
+    return id == uacpi_kernel_get_thread_id();
+}
+
 uacpi_status uacpi_recursive_lock_acquire(struct uacpi_recursive_lock *lock)
 {
     uacpi_thread_id this_id;
