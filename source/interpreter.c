@@ -105,24 +105,47 @@ DYNAMIC_ARRAY_WITH_INLINE_STORAGE_IMPL(
     code_block_array, struct code_block, static
 )
 
-DYNAMIC_ARRAY_WITH_INLINE_STORAGE(held_mutexes_array, uacpi_mutex*, 8)
+struct held_mutex {
+    uacpi_mutex *mutex;
+    uacpi_u16 depth;
+};
+
+DYNAMIC_ARRAY_WITH_INLINE_STORAGE(held_mutexes_array, struct held_mutex, 8)
 DYNAMIC_ARRAY_WITH_INLINE_STORAGE_IMPL(
-    held_mutexes_array, uacpi_mutex*, static
+    held_mutexes_array, struct held_mutex, static
 )
 
 static uacpi_status held_mutexes_array_push(
     struct held_mutexes_array *arr, uacpi_mutex *mutex
 )
 {
-    uacpi_mutex **slot;
+    struct held_mutex *slot;
 
     slot = held_mutexes_array_alloc(arr);
     if (uacpi_unlikely(slot == UACPI_NULL))
         return UACPI_STATUS_OUT_OF_MEMORY;
 
-    *slot = mutex;
+    slot->mutex = mutex;
+    slot->depth = 1;
     uacpi_shareable_ref(mutex);
     return UACPI_STATUS_OK;
+}
+
+static struct held_mutex *held_mutexes_array_find(
+    struct held_mutexes_array *arr, uacpi_mutex *mutex
+)
+{
+    struct held_mutex *item;
+    uacpi_size i;
+
+    i = held_mutexes_array_size(arr);
+    while (i-- > 0) {
+        item = held_mutexes_array_at(arr, i);
+        if (item->mutex == mutex)
+            return item;
+    }
+
+    return UACPI_NULL;
 }
 
 static void held_mutexes_array_remove_idx(
@@ -177,68 +200,70 @@ static void held_mutexes_array_remove_idx(
     held_mutexes_array_pop(arr);
 }
 
-enum force_release {
-    FORCE_RELEASE_NO,
-    FORCE_RELEASE_YES,
+enum release_mode {
+    RELEASE_MODE_NORMAL,
+    RELEASE_MODE_IGNORE_SYNC_LEVEL,
+    RELEASE_MODE_FORCE_ALL,
 };
 
 static uacpi_status held_mutexes_array_remove_and_release(
     struct held_mutexes_array *arr, uacpi_mutex *mutex,
-    enum force_release force
+    enum release_mode mode
 )
 {
-    uacpi_mutex *item;
-    uacpi_size i;
+    struct held_mutex *last, *item;
+    uacpi_size size, i;
 
-    if (uacpi_unlikely(held_mutexes_array_size(arr) == 0))
+    size = held_mutexes_array_size(arr);
+    if (uacpi_unlikely(size == 0))
         return UACPI_STATUS_INVALID_ARGUMENT;
 
-    item = *held_mutexes_array_last(arr);
+    last = held_mutexes_array_last(arr);
 
-    if (uacpi_unlikely(item->sync_level != mutex->sync_level &&
-                       force != FORCE_RELEASE_YES)) {
+    if (uacpi_unlikely(last->mutex->sync_level != mutex->sync_level &&
+                       mode == RELEASE_MODE_NORMAL)) {
         uacpi_warn(
             "ignoring mutex @%p release due to sync level mismatch: %d vs %d",
-            mutex, mutex->sync_level, item->sync_level
+            mutex, mutex->sync_level, last->mutex->sync_level
         );
 
         // We still return OK because we don't want to abort because of this
         return UACPI_STATUS_OK;
     }
 
-    if (mutex->depth > 1 && force == FORCE_RELEASE_NO) {
-        uacpi_release_aml_mutex(mutex);
-        return UACPI_STATUS_OK;
-    }
-
     // Fast path for well-behaved AML that releases mutexes in descending order
-    if (uacpi_likely(item == mutex)) {
+    if (uacpi_likely(last->mutex == mutex)) {
+        item = last;
+        i = size - 1;
+    } else {
+        /*
+         * The mutex being released is not the last one acquired, although for
+         * normal releases we did verify that at least it has the same sync
+         * level. Search for it backwards.
+         */
+        i = size;
+        for (;;) {
+            item = held_mutexes_array_at(arr, --i);
+            if (item->mutex == mutex)
+                break;
+
+            if (uacpi_unlikely(i == 0))
+                return UACPI_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    if (mode == RELEASE_MODE_FORCE_ALL) {
+        uacpi_release_aml_mutex_depth(mutex, item->depth);
+    } else {
+        uacpi_release_aml_mutex(mutex);
+        if (--item->depth > 0)
+            return UACPI_STATUS_OK;
+    }
+
+    if (uacpi_likely(i == size - 1))
         held_mutexes_array_pop(arr);
-        goto do_release;
-    }
-
-    /*
-     * The mutex being released is not the last one acquired, although we did
-     * verify that at least it has the same sync level. Anyway, now we have
-     * to search for it and then remove it from the array while shifting
-     * everything backwards.
-     */
-    i = held_mutexes_array_size(arr);
-    for (;;) {
-        item = *held_mutexes_array_at(arr, --i);
-        if (item == mutex)
-            break;
-
-        if (uacpi_unlikely(i == 0))
-            return UACPI_STATUS_INVALID_ARGUMENT;
-    }
-
-    held_mutexes_array_remove_idx(arr, i);
-
-do_release:
-    // This is either a force release, or depth was already 1 to begin with
-    mutex->depth = 1;
-    uacpi_release_aml_mutex(mutex);
+    else
+        held_mutexes_array_remove_idx(arr, i);
 
     uacpi_mutex_unref(mutex);
     return UACPI_STATUS_OK;
@@ -3960,6 +3985,7 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
     case UACPI_AML_OP_AcquireOp: {
         uacpi_u64 timeout;
         uacpi_u64 *return_value;
+        struct held_mutex *held;
         uacpi_status ret;
 
         return_value = &item_array_at(&op_ctx->items, 2)->obj->integer;
@@ -3977,10 +4003,13 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
         if (timeout > 0xFFFF)
             timeout = 0xFFFF;
 
-        if (uacpi_this_thread_owns_aml_mutex(obj->mutex)) {
+        held = held_mutexes_array_find(&ctx->held_mutexes, obj->mutex);
+        if (held != UACPI_NULL) {
             ret = uacpi_acquire_aml_mutex(obj->mutex, timeout);
-            if (uacpi_likely_success(ret))
+            if (uacpi_likely_success(ret)) {
+                held->depth++;
                 *return_value = 0;
+            }
             break;
         }
 
@@ -4012,7 +4041,8 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
     case UACPI_AML_OP_ReleaseOp: {
         uacpi_status ret;
 
-        if (!uacpi_this_thread_owns_aml_mutex(obj->mutex)) {
+        if (held_mutexes_array_find(&ctx->held_mutexes, obj->mutex) ==
+            UACPI_NULL) {
             uacpi_warn(
                 "attempted to release not-previously-acquired mutex object "
                 "@%p (%p)", obj->mutex, obj->mutex->handle
@@ -4022,10 +4052,10 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
 
         ret = held_mutexes_array_remove_and_release(
             &ctx->held_mutexes, obj->mutex,
-            FORCE_RELEASE_NO
+            RELEASE_MODE_NORMAL
         );
         if (uacpi_likely_success(ret)) {
-            uacpi_mutex **last_mutex;
+            struct held_mutex *last_mutex;
 
             last_mutex = held_mutexes_array_last(&ctx->held_mutexes);
             if (last_mutex == UACPI_NULL) {
@@ -4033,7 +4063,7 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
                 break;
             }
 
-            ctx->sync_level = (*last_mutex)->sync_level;
+            ctx->sync_level = last_mutex->mutex->sync_level;
         }
         break;
     }
@@ -4829,6 +4859,7 @@ static uacpi_status enter_method(
     uacpi_control_method *method
 )
 {
+    struct held_mutex *held;
     uacpi_status ret = UACPI_STATUS_OK;
 
     uacpi_shareable_ref(method);
@@ -4853,7 +4884,14 @@ static uacpi_status enter_method(
         method->mutex->sync_level = method->sync_level;
     }
 
-    if (!uacpi_this_thread_owns_aml_mutex(method->mutex)) {
+    held = held_mutexes_array_find(&ctx->held_mutexes, method->mutex);
+    if (held != UACPI_NULL) {
+        ret = uacpi_acquire_aml_mutex(method->mutex, 0xFFFF);
+        if (uacpi_unlikely_error(ret))
+            return ret;
+
+        held->depth++;
+    } else {
         ret = uacpi_acquire_aml_mutex(method->mutex, 0xFFFF);
         if (uacpi_unlikely_error(ret))
             return ret;
@@ -6343,7 +6381,7 @@ static void ctx_reload_post_ret(struct execution_context *ctx)
 
     if (method->is_serialized) {
         held_mutexes_array_remove_and_release(
-            &ctx->held_mutexes, method->mutex, FORCE_RELEASE_YES
+            &ctx->held_mutexes, method->mutex, RELEASE_MODE_IGNORE_SYNC_LEVEL
         );
         ctx->sync_level = ctx->cur_frame->prev_sync_level;
     }
@@ -6466,8 +6504,8 @@ static void execution_context_release(struct execution_context *ctx)
     while (held_mutexes_array_size(&ctx->held_mutexes) != 0) {
         held_mutexes_array_remove_and_release(
             &ctx->held_mutexes,
-            *held_mutexes_array_last(&ctx->held_mutexes),
-            FORCE_RELEASE_YES
+            held_mutexes_array_last(&ctx->held_mutexes)->mutex,
+            RELEASE_MODE_FORCE_ALL
         );
     }
 

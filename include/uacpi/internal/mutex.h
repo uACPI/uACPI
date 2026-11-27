@@ -9,6 +9,7 @@ uacpi_bool uacpi_this_thread_owns_aml_mutex(uacpi_mutex*);
 
 uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex*, uacpi_u16 timeout);
 uacpi_status uacpi_release_aml_mutex(uacpi_mutex*);
+uacpi_status uacpi_release_aml_mutex_depth(uacpi_mutex*, uacpi_u16 count);
 
 /*
  * A native mutex is a semaphore that has exactly one unit: whoever takes it

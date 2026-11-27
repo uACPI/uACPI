@@ -210,9 +210,15 @@ uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex *mutex, uacpi_u16 timeout)
     return acquire_aml_mutex(mutex, timeout, ACQUIRE_FROM_AML);
 }
 
-uacpi_status uacpi_release_aml_mutex(uacpi_mutex *mutex)
+uacpi_status uacpi_release_aml_mutex_depth(
+    uacpi_mutex *mutex, uacpi_u16 count
+)
 {
-    if (mutex->depth-- > 1)
+    if (uacpi_unlikely(count == 0 || count > mutex->depth))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    mutex->depth -= count;
+    if (mutex->depth > 0)
         return UACPI_STATUS_OK;
 
     if (mutex->handle == g_uacpi_rt_ctx.global_lock_mutex->handle)
@@ -222,6 +228,11 @@ uacpi_status uacpi_release_aml_mutex(uacpi_mutex *mutex)
     uacpi_release_native_mutex(mutex->handle);
 
     return UACPI_STATUS_OK;
+}
+
+uacpi_status uacpi_release_aml_mutex(uacpi_mutex *mutex)
+{
+    return uacpi_release_aml_mutex_depth(mutex, 1);
 }
 
 uacpi_status uacpi_acquire_global_lock(uacpi_u16 timeout, uacpi_u32 *out_seq)
