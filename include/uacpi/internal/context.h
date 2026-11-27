@@ -38,8 +38,6 @@ struct uacpi_runtime_context {
     uacpi_u8 s0_sleep_typ_a;
     uacpi_u8 s0_sleep_typ_b;
 
-    uacpi_bool global_lock_acquired;
-
 #ifndef UACPI_REDUCED_HARDWARE
     uacpi_bool was_in_legacy_mode;
     uacpi_bool has_global_lock;
@@ -52,6 +50,7 @@ struct uacpi_runtime_context {
     uacpi_u32 max_call_stack_depth;
 
     uacpi_u32 global_lock_seq_num;
+    uacpi_u16 global_lock_public_depth;
 
     /*
      * These are stored here to protect against stuff like:
