@@ -1019,10 +1019,15 @@ out:
     return ret;
 }
 
-uacpi_status uacpi_install_address_space_handler_with_flags(
+enum reg_on_install {
+    REG_ON_INSTALL_NO = 0,
+    REG_ON_INSTALL_YES,
+};
+
+static uacpi_status do_install_address_space_handler(
     uacpi_namespace_node *device_node, enum uacpi_address_space space,
     uacpi_region_handler handler, uacpi_handle handler_context,
-    uacpi_u16 flags
+    uacpi_u16 flags, enum reg_on_install reg_mode
 )
 {
     uacpi_status ret;
@@ -1090,20 +1095,20 @@ uacpi_status uacpi_install_address_space_handler_with_flags(
         goto out_unref;
     }
 
-    if (!space_needs_reg(space))
+    if (reg_mode == REG_ON_INSTALL_NO || !space_needs_reg(space))
         goto out_unref;
 
-     /*
-      * Installing an early address space handler, obviously not possible to
-      * execute any _REG methods here. Just return and hope that it is either
-      * a global address space handler, or a handler installed by a user who
-      * will run uacpi_reg_all_opregions manually after loading/initializing
-      * the namespace.
-      */
+    /*
+     * Installing an early address space handler, obviously not possible to
+     * execute any _REG methods here. Just return and hope that it is either
+     * a global address space handler, or a handler installed by a user who
+     * will run uacpi_reg_all_opregions manually after loading/initializing
+     * the namespace.
+     */
     if (g_uacpi_rt_ctx.init_level < UACPI_INIT_LEVEL_NAMESPACE_LOADED)
         goto out_unref;
 
-    // Init level is NAMESPACE_INITIALIZED, so we can safely run _REG now
+    // Init level is at least NAMESPACE_LOADED, so we can safely run _REG now
     ret = reg_all_opregions(device_node, space);
 
 out_unref:
@@ -1114,13 +1119,34 @@ out:
     return ret;
 }
 
+uacpi_status uacpi_install_address_space_handler_with_flags(
+    uacpi_namespace_node *device_node, enum uacpi_address_space space,
+    uacpi_region_handler handler, uacpi_handle handler_context,
+    uacpi_u16 flags
+)
+{
+    return do_install_address_space_handler(
+        device_node, space, handler, handler_context, flags, REG_ON_INSTALL_YES
+    );
+}
+
 uacpi_status uacpi_install_address_space_handler(
     uacpi_namespace_node *device_node, enum uacpi_address_space space,
     uacpi_region_handler handler, uacpi_handle handler_context
 )
 {
-    return uacpi_install_address_space_handler_with_flags(
-        device_node, space, handler, handler_context, 0
+    return do_install_address_space_handler(
+        device_node, space, handler, handler_context, 0, REG_ON_INSTALL_YES
+    );
+}
+
+uacpi_status uacpi_install_address_space_handler_no_reg(
+    uacpi_namespace_node *device_node, enum uacpi_address_space space,
+    uacpi_region_handler handler, uacpi_handle handler_context
+)
+{
+    return do_install_address_space_handler(
+        device_node, space, handler, handler_context, 0, REG_ON_INSTALL_NO
     );
 }
 
