@@ -807,24 +807,36 @@ static uacpi_bool node_has_handler(
     return find_handler(handlers, space) != UACPI_NULL;
 }
 
+static uacpi_bool node_is_covered(
+    uacpi_namespace_node *node, enum uacpi_address_space space
+)
+{
+    while (node != UACPI_NULL) {
+        if (node_has_handler(node, space))
+            return UACPI_TRUE;
+
+        node = node->parent;
+    }
+
+    return UACPI_FALSE;
+}
+
 static uacpi_iteration_decision do_run_orphan_ec_reg(
     void *opaque, uacpi_namespace_node *node, uacpi_u32 depth
 )
 {
     static const uacpi_char *const ec_ids[] = { "PNP0C09", UACPI_NULL };
-    uacpi_namespace_node *device_node = opaque;
-    uacpi_bool has_own_handler = UACPI_FALSE;
+    uacpi_namespace_node *scope = opaque;
+    uacpi_bool has_own_handler;
 
     UACPI_UNUSED(depth);
 
     if (uacpi_unlikely_error(uacpi_namespace_write_lock()))
         return UACPI_ITERATION_DECISION_BREAK;
 
-    if (node != device_node) {
-        has_own_handler = node_has_handler(
-            node, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER
-        );
-    }
+    has_own_handler = node_has_handler(
+        node, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER
+    );
     uacpi_namespace_write_unlock();
 
     // That handler takes care of everything underneath it
@@ -839,11 +851,7 @@ static uacpi_iteration_decision do_run_orphan_ec_reg(
         return UACPI_ITERATION_DECISION_BREAK;
 
     // The handler might've been uninstalled while the namespace was unlocked
-    has_own_handler = node_has_handler(
-        device_node, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER
-    );
-
-    if (has_own_handler)
+    if (node_is_covered(scope, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER))
         run_orphan_reg(node, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER);
 
     uacpi_namespace_write_unlock();
@@ -859,67 +867,67 @@ static uacpi_iteration_decision do_run_orphan_ec_reg(
  * Must be called with the namespace write-locked. The lock is dropped while
  * the devices are looked at, and is held again by the time this returns.
  */
-static void run_orphan_ec_regs(uacpi_namespace_node *device_node)
+static void run_orphan_ec_regs(
+    uacpi_namespace_node *scope, uacpi_u32 max_depth
+)
 {
-    uacpi_iteration_decision decision;
-
     uacpi_namespace_write_unlock();
 
-    decision = do_run_orphan_ec_reg(device_node, device_node, 0);
-    if (decision == UACPI_ITERATION_DECISION_CONTINUE) {
-        uacpi_namespace_do_for_each_child(
-            device_node, do_run_orphan_ec_reg, UACPI_NULL,
-            UACPI_OBJECT_DEVICE_BIT, UACPI_MAX_DEPTH_ANY,
-            UACPI_SHOULD_LOCK_YES, UACPI_PERMANENT_ONLY_YES, device_node
-        );
-    }
+    uacpi_namespace_do_for_each_child(
+        scope, do_run_orphan_ec_reg, UACPI_NULL,
+        UACPI_OBJECT_DEVICE_BIT, max_depth,
+        UACPI_SHOULD_LOCK_YES, UACPI_PERMANENT_ONLY_YES, scope
+    );
 
     uacpi_namespace_write_lock();
 }
 
-static uacpi_status reg_all_opregions(
-    uacpi_namespace_node *device_node, enum uacpi_address_space space
+static uacpi_status reg_opregions(
+    uacpi_namespace_node *node, enum uacpi_address_space space,
+    uacpi_u32 max_depth
 )
 {
-    uacpi_address_space_handlers *handlers;
     struct reg_run_ctx ctx = { 0 };
 
-    ctx.space = space;
-
-    handlers = uacpi_node_get_address_space_handlers(device_node);
-    if (uacpi_unlikely(handlers == UACPI_NULL))
-        return UACPI_STATUS_INVALID_ARGUMENT;
-
-    if (uacpi_unlikely(find_handler(handlers, space) == UACPI_NULL))
+    if (uacpi_unlikely(!node_is_covered(node, space)))
         return UACPI_STATUS_NO_HANDLER;
+
+    ctx.space = space;
 
     /*
      * Registering non-permanent opregions is handled separately and should
      * not be done by us.
      */
     uacpi_namespace_do_for_each_child(
-        device_node, do_run_reg, UACPI_NULL,
-        UACPI_OBJECT_OPERATION_REGION_BIT, UACPI_MAX_DEPTH_ANY,
+        node, do_run_reg, UACPI_NULL,
+        UACPI_OBJECT_OPERATION_REGION_BIT, max_depth,
         UACPI_SHOULD_LOCK_NO, UACPI_PERMANENT_ONLY_YES, &ctx
     );
 
     uacpi_trace(
-        "activated all '%s' opregions controlled by '%.4s', "
+        "activated '%s' opregions underneath '%.4s', "
         "%zu _REG() calls (%zu errors)",
         uacpi_address_space_to_string(space),
-        device_node->name.text, ctx.reg_executed, ctx.reg_errors
+        node->name.text, ctx.reg_executed, ctx.reg_errors
     );
 
-    if (space == UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER)
-        run_orphan_ec_regs(device_node);
+    if (space != UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER &&
+        space != UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO)
+        return UACPI_STATUS_OK;
+
+    if (uacpi_namespace_node_is_dangling(node))
+        return UACPI_STATUS_OK;
+
+    run_orphan_reg(node, space);
 
     /*
      * Unlike an EC, a GPIO controller has no common PNP id to be looked for
-     * by. Its handler is normally installed to the controller itself though,
-     * so that is the only one that is checked.
+     * by, so 'node' is the only one that is considered for it. The ECs
+     * underneath are only considered as long as their own regions are within
+     * 'max_depth'.
      */
-    if (space == UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO)
-        run_orphan_reg(device_node, space);
+    if (space == UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER && max_depth > 1)
+        run_orphan_ec_regs(node, max_depth - 1);
 
     return UACPI_STATUS_OK;
 }
@@ -944,14 +952,17 @@ static uacpi_address_space_handlers *extract_handlers(
     return handlers_obj->address_space_handlers;
 }
 
-uacpi_status uacpi_reg_all_opregions(
-    uacpi_namespace_node *device_node,
-    enum uacpi_address_space space
+uacpi_status uacpi_reg_opregions(
+    uacpi_namespace_node *node, enum uacpi_address_space space,
+    uacpi_u32 max_depth
 )
 {
     uacpi_status ret;
 
     UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_NAMESPACE_LOADED);
+
+    if (uacpi_unlikely(node == UACPI_NULL || max_depth == 0))
+        return UACPI_STATUS_INVALID_ARGUMENT;
 
     if (!space_needs_reg(space))
         return UACPI_STATUS_OK;
@@ -966,17 +977,26 @@ uacpi_status uacpi_reg_all_opregions(
         return ret;
     }
 
-    if (uacpi_unlikely(extract_handlers(device_node) == UACPI_NULL)) {
-        ret = UACPI_STATUS_INVALID_ARGUMENT;
+    if (uacpi_unlikely(uacpi_namespace_node_is_dangling(node))) {
+        ret = UACPI_STATUS_NAMESPACE_NODE_DANGLING;
         goto out;
     }
 
-    ret = reg_all_opregions(device_node, space);
+    uacpi_shareable_ref(node);
+    ret = reg_opregions(node, space, max_depth);
+    uacpi_namespace_node_unref(node);
 
 out:
     uacpi_namespace_write_unlock();
     uacpi_recursive_lock_release(&g_handlers_lock);
     return ret;
+}
+
+uacpi_status uacpi_reg_all_opregions(
+    uacpi_namespace_node *node, enum uacpi_address_space space
+)
+{
+    return uacpi_reg_opregions(node, space, UACPI_MAX_DEPTH_ANY);
 }
 
 enum reg_on_install {
@@ -1069,7 +1089,7 @@ static uacpi_status do_install_address_space_handler(
         goto out_unref;
 
     // Init level is at least NAMESPACE_LOADED, so we can safely run _REG now
-    ret = reg_all_opregions(device_node, space);
+    ret = reg_opregions(device_node, space, UACPI_MAX_DEPTH_ANY);
 
 out_unref:
     uacpi_address_space_handler_unref(new_handler);

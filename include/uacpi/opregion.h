@@ -2,6 +2,7 @@
 
 #include <uacpi/types.h>
 #include <uacpi/status.h>
+#include <uacpi/namespace.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,13 +62,23 @@ uacpi_status uacpi_uninstall_address_space_handler(
 
 /**
  * Execute _REG(space, ACPI_REG_CONNECT) for all of the opregions with this
- * address space underneath this device. This should only be called manually
- * if you want to register an early handler that must be available before the
- * call to uacpi_namespace_initialize().
+ * address space underneath 'node', which must have a handler for it installed
+ * either to itself or to one of its parents. This should only be called
+ * manually if you want to register an early handler that must be available
+ * before the call to uacpi_namespace_initialize(), or a handler installed via
+ * uacpi_install_address_space_handler_no_reg().
+ *
+ * For EmbeddedControl and GeneralPurposeIo, the _REG of 'node' is executed
+ * even if it has no opregions of this address space, and so is that of every
+ * embedded controller underneath it for the former.
  */
 uacpi_status uacpi_reg_all_opregions(
-    uacpi_namespace_node *device_node,
-    enum uacpi_address_space space
+    uacpi_namespace_node *node, enum uacpi_address_space space
+);
+
+uacpi_status uacpi_reg_opregions(
+    uacpi_namespace_node *node, enum uacpi_address_space space,
+    uacpi_u32 max_depth
 );
 
 #endif // !UACPI_BAREBONES_MODE
