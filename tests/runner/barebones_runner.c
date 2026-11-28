@@ -238,12 +238,12 @@ static uacpi_iteration_decision check_each_table(
 
     switch (info->idx) {
     case 0:
-        verify_table_info(info, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
+        verify_table_info(info, ACPI_FADT_SIGNATURE, sizeof(struct acpi_fadt),
                           UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
                           UACPI_TABLE_CSUM_CHECKED, 0);
         break;
     case 1:
-        verify_table_info(info, ACPI_FADT_SIGNATURE, sizeof(struct acpi_fadt),
+        verify_table_info(info, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
                           UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
                           UACPI_TABLE_CSUM_CHECKED, 0);
         break;
@@ -293,20 +293,20 @@ static void test_table_advanced(void)
     // Expected here is FADT & DSDT
     ensure_table_count(2);
 
-    // DSDT should be at index 0
+    // DSDT should be at index 1
     verify_table(
-        0, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
+        1, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
         UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, 0, 0
     );
-    st = uacpi_table_get_by_index(0, &tbl);
+    st = uacpi_table_get_by_index(1, &tbl);
     ensure_ok_status(st);
     verify_table(
-        0, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
+        1, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
         UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_TABLE_CSUM_CHECKED, 1
     );
     uacpi_table_unref_by_index(tbl.index);
     verify_table(
-        0, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
+        1, ACPI_DSDT_SIGNATURE, sizeof(test_dsdt),
         UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_TABLE_CSUM_CHECKED, 0
     );
 
@@ -356,7 +356,7 @@ static void test_table_advanced(void)
     idx = install_one_blob(test_apic, false);
     ensure_table_count(idx + 1);
 
-    // DSDT, FADT, MCFG, GCFG, APIC, APIC, APIC, APIC
+    // FADT, DSDT, MCFG, GCFG, APIC, APIC, APIC, APIC
     ensure_table_count(8);
 
     st = uacpi_table_find_by_signature(ACPI_MADT_SIGNATURE, &tbl);
