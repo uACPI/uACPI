@@ -17,9 +17,14 @@ void uacpi_kernel_log(enum uacpi_log_level lvl, const char *text)
     printf("[%s] %s", uacpi_log_level_to_string(lvl), text);
 }
 
+#define UNMAPPABLE_ADDRESS 0xDEAD0000
+
 void *uacpi_kernel_map(uacpi_phys_addr addr, uacpi_size len)
 {
     UACPI_UNUSED(len);
+
+    if (addr == UNMAPPABLE_ADDRESS)
+        return UACPI_MAP_FAILED;
 
     return (void*)((uintptr_t)addr);
 }
@@ -539,6 +544,36 @@ static void test_misaligned_early_tables_buffer(void)
     test_basic_operation();
 }
 
+static void init_test_fadt(struct acpi_fadt *fadt)
+{
+    memset(fadt, 0, sizeof(*fadt));
+    memcpy(
+        fadt->hdr.signature, ACPI_FADT_SIGNATURE,
+        sizeof(ACPI_FADT_SIGNATURE) - 1
+    );
+    fadt->hdr.length = sizeof(*fadt);
+    fadt->hdr.revision = 6;
+}
+
+static void test_fadt_with_unmappable_dsdt(void)
+{
+    struct acpi_fadt fadt;
+    uacpi_size count;
+    uacpi_status st;
+
+    init_test_fadt(&fadt);
+    fadt.x_dsdt = UNMAPPABLE_ADDRESS;
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    count = uacpi_table_count();
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    if (st != UACPI_STATUS_MAPPING_FAILED)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+
+    ensure_table_count(count);
+}
+
 static struct {
     const char *name;
     void (*func)(void);
@@ -549,6 +584,7 @@ static struct {
     { "foreach-subtable", test_foreach_subtable },
     { "reduced-hardware", test_reduced_hardware },
     { "misaligned-early-tables-buffer", test_misaligned_early_tables_buffer },
+    { "fadt-with-unmappable-dsdt", test_fadt_with_unmappable_dsdt },
 };
 
 static arg_spec_t BUILTIN_ARG = ARG_PARAM(
