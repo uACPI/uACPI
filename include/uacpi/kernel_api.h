@@ -82,6 +82,7 @@ uacpi_status uacpi_kernel_initialize(uacpi_init_level current_init_lvl);
 void uacpi_kernel_deinitialize(void);
 #endif
 
+#ifndef UACPI_DISABLE_PCI
 /**
  * Open a PCI device at 'address' for reading & writing.
  *
@@ -122,6 +123,7 @@ uacpi_status uacpi_kernel_pci_write16(
 uacpi_status uacpi_kernel_pci_write32(
     uacpi_handle device, uacpi_size offset, uacpi_u32 value
 );
+#endif
 
 /**
  * Map a SystemIO address at [base, base + len) and return a kernel-implemented

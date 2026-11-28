@@ -125,6 +125,17 @@ UACPI_BUILD_BUG_ON_WITH_MSG(
 // #define UACPI_REDUCED_HARDWARE
 
 /*
+ * Strips all PCI support at compile-time, including the PCI_Config
+ * default address space handler, so that the host doesn't have to
+ * implement the uacpi_kernel_pci_* API. AML that accesses a PCI_Config
+ * operation region then fails like it would for any other address
+ * space without a handler, and uacpi_reboot() fails with
+ * UACPI_STATUS_COMPILED_OUT if the reset register is in the PCI
+ * configuration space.
+ */
+// #define UACPI_DISABLE_PCI
+
+/*
  * Switches uACPI into tables-subsystem-only mode and strips all other code.
  * This means only the table API will be usable, no other subsystems are
  * compiled in. In this mode, uACPI only depends on the following kernel APIs:

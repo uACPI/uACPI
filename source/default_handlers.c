@@ -10,6 +10,7 @@
 
 #ifndef UACPI_BAREBONES_MODE
 
+#ifndef UACPI_DISABLE_PCI
 #define PCI_ROOT_PNP_ID "PNP0A03"
 #define PCI_EXPRESS_ROOT_PNP_ID "PNP0A08"
 
@@ -515,6 +516,7 @@ static uacpi_status handle_pci_region(uacpi_region_op op, uacpi_handle op_data)
         return UACPI_STATUS_INVALID_ARGUMENT;
     }
 }
+#endif // !UACPI_DISABLE_PCI
 
 struct memory_region_ctx {
     uacpi_phys_addr phys;
@@ -793,11 +795,13 @@ void uacpi_install_default_address_space_handlers(void)
         UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
     );
 
+#ifndef UACPI_DISABLE_PCI
     uacpi_install_address_space_handler_with_flags(
         root, UACPI_ADDRESS_SPACE_PCI_CONFIG,
         handle_pci_region, UACPI_NULL,
         UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
     );
+#endif
 
     uacpi_install_address_space_handler_with_flags(
         root, UACPI_ADDRESS_SPACE_TABLE_DATA,
