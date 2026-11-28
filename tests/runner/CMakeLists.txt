@@ -180,3 +180,15 @@ if (NATIVE_MMIO)
         -DUACPI_NATIVE_MMIO
     )
 endif ()
+
+if (NOT DISABLE_PCI)
+    set(DISABLE_PCI 0)
+endif ()
+
+if (DISABLE_PCI)
+    target_compile_definitions(
+        test-runner
+        PRIVATE
+        -DUACPI_DISABLE_PCI
+    )
+endif ()

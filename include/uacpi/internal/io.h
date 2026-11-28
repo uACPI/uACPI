@@ -110,11 +110,13 @@ uacpi_status uacpi_system_io_write(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 in
 );
 
+#ifndef UACPI_DISABLE_PCI
 uacpi_status uacpi_pci_read(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 *out
 );
 uacpi_status uacpi_pci_write(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 in
 );
+#endif
 
 #endif // !UACPI_BAREBONES_MODE
