@@ -7,7 +7,7 @@
 
 bool g_no_fadt_gpe_blocks;
 
-static uacpi_u8 gen_checksum(void *table, uacpi_size size)
+uacpi_u8 gen_checksum(void *table, uacpi_size size)
 {
     uacpi_u8 *bytes = table;
     uacpi_u8 csum = 0;

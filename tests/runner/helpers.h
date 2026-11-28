@@ -373,6 +373,8 @@ UACPI_PACKED(struct full_xsdt {
     struct acpi_sdt_hdr *ssdts[];
 })
 
+uacpi_u8 gen_checksum(void *table, uacpi_size size);
+
 void set_oem(char (*oemid)[6]);
 void set_oem_table_id(char (*oemid_table_id)[8]);
 
