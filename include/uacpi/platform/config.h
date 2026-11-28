@@ -96,6 +96,13 @@ UACPI_BUILD_BUG_ON_WITH_MSG(
 // #define UACPI_NATIVE_ALLOC_ZEROED
 
 /*
+ * Lets the host attach its own data to namespace nodes via
+ * uacpi_namespace_node_attach_user_data() and friends, at the cost of
+ * an extra pointer in every namespace node.
+ */
+// #define UACPI_NAMESPACE_NODE_USER_DATA
+
+/*
  * =========================
  * Platform-specific options
  * =========================

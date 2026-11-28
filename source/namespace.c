@@ -137,9 +137,27 @@ static void namespace_node_detach_object(uacpi_namespace_node *node)
     }
 }
 
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+static void free_user_data(uacpi_namespace_node *node)
+{
+    struct uacpi_namespace_node_user_data *data, *next;
+
+    for (data = node->user_data; data != UACPI_NULL; data = next) {
+        next = data->next;
+        uacpi_free(data, sizeof(*data));
+    }
+
+    node->user_data = UACPI_NULL;
+}
+#endif
+
 static void free_namespace_node(uacpi_handle handle)
 {
     uacpi_namespace_node *node = handle;
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+    free_user_data(node);
+#endif
 
     if (uacpi_likely(!uacpi_namespace_node_is_predefined(node))) {
         uacpi_free(node, sizeof(*node));
@@ -1094,5 +1112,125 @@ void uacpi_free_absolute_path(const uacpi_char *path)
 {
     uacpi_free_dynamic_string(path);
 }
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+static struct uacpi_namespace_node_user_data *find_user_data(
+    const uacpi_namespace_node *node, const void *key
+)
+{
+    struct uacpi_namespace_node_user_data *data;
+
+    for (data = node->user_data; data != UACPI_NULL; data = data->next) {
+        if (data->key == key)
+            return data;
+    }
+
+    return UACPI_NULL;
+}
+
+uacpi_status uacpi_namespace_node_attach_user_data(
+    uacpi_namespace_node *node, const void *key, void *value
+)
+{
+    uacpi_status ret;
+    struct uacpi_namespace_node_user_data *data;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(node == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    if (uacpi_unlikely(uacpi_namespace_node_is_temporary(node)))
+        return UACPI_STATUS_DENIED;
+
+    data = uacpi_kernel_alloc(sizeof(*data));
+    if (uacpi_unlikely(data == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    data->key = key;
+    data->value = value;
+
+    ret = uacpi_namespace_write_lock();
+    if (uacpi_unlikely_error(ret))
+        goto out_free;
+
+    if (find_user_data(node, key) != UACPI_NULL) {
+        ret = UACPI_STATUS_ALREADY_EXISTS;
+        goto out_unlock_free;
+    }
+
+    data->next = node->user_data;
+    node->user_data = data;
+
+    uacpi_namespace_write_unlock();
+    return UACPI_STATUS_OK;
+
+out_unlock_free:
+    uacpi_namespace_write_unlock();
+out_free:
+    uacpi_free(data, sizeof(*data));
+    return ret;
+}
+
+uacpi_status uacpi_namespace_node_get_user_data(
+    const uacpi_namespace_node *node, const void *key, void **out_value
+)
+{
+    uacpi_status ret;
+    struct uacpi_namespace_node_user_data *data;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(node == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    if (uacpi_unlikely(out_value == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    ret = uacpi_namespace_read_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    data = find_user_data(node, key);
+    if (data == UACPI_NULL)
+        ret = UACPI_STATUS_NOT_FOUND;
+    else
+        *out_value = data->value;
+
+    uacpi_namespace_read_unlock();
+    return ret;
+}
+
+uacpi_status uacpi_namespace_node_detach_user_data(
+    uacpi_namespace_node *node, const void *key
+)
+{
+    uacpi_status ret;
+    struct uacpi_namespace_node_user_data **link, *data;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(node == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    ret = uacpi_namespace_write_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    link = &node->user_data;
+    while (*link != UACPI_NULL && (*link)->key != key)
+        link = &(*link)->next;
+
+    data = *link;
+    if (data != UACPI_NULL)
+        *link = data->next;
+
+    uacpi_namespace_write_unlock();
+
+    if (data == UACPI_NULL)
+        return UACPI_STATUS_NOT_FOUND;
+
+    uacpi_free(data, sizeof(*data));
+    return UACPI_STATUS_OK;
+}
+#endif
 
 #endif // !UACPI_BAREBONES_MODE

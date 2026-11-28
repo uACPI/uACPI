@@ -179,6 +179,33 @@ const uacpi_char *uacpi_namespace_node_generate_absolute_path(
 );
 void uacpi_free_absolute_path(const uacpi_char *path);
 
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+/**
+ * Attach 'value' to 'node' under 'key', retrieve it, or detach it.
+ * Both 'key' and 'value' may be UACPI_NULL. To avoid key collisions
+ * with other users of the same node, use the address of something you
+ * own as the key, e.g. a static variable.
+ *
+ * Attaching a key that is already attached fails with
+ * UACPI_STATUS_ALREADY_EXISTS, getting or detaching one that isn't
+ * attached fails with UACPI_STATUS_NOT_FOUND. A temporary (method-local)
+ * node, which a notify handler may be given, refuses attachments with
+ * UACPI_STATUS_DENIED.
+ *
+ * Attachments are kept until they're detached or until
+ * uacpi_state_reset().
+ */
+uacpi_status uacpi_namespace_node_attach_user_data(
+    uacpi_namespace_node *node, const void *key, void *value
+);
+uacpi_status uacpi_namespace_node_get_user_data(
+    const uacpi_namespace_node *node, const void *key, void **out_value
+);
+uacpi_status uacpi_namespace_node_detach_user_data(
+    uacpi_namespace_node *node, const void *key
+);
+#endif
+
 #endif // !UACPI_BAREBONES_MODE
 
 #ifdef __cplusplus
