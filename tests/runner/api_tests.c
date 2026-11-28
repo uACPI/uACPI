@@ -3,6 +3,9 @@
 #include "tests.h"
 #include <inttypes.h>
 #include <string.h>
+#include <uacpi/kernel_api.h>
+#include <uacpi/namespace.h>
+#include <uacpi/notify.h>
 #include <uacpi/opregion.h>
 #include <uacpi/resources.h>
 #include <uacpi/tables.h>
@@ -1934,3 +1937,145 @@ void test_bad_checksum_tables(void)
 
     g_expect_virtual_addresses = false;
 }
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+static char user_data_key_a, user_data_key_b;
+
+struct notified_node_attach {
+    uacpi_bool called;
+    uacpi_status status;
+};
+
+static uacpi_status attach_to_notified_node(
+    uacpi_handle ctx, uacpi_namespace_node *node, uacpi_u64 value
+)
+{
+    struct notified_node_attach *attach = ctx;
+
+    UACPI_UNUSED(value);
+
+    attach->status = uacpi_namespace_node_attach_user_data(
+        node, &user_data_key_a, UACPI_NULL
+    );
+    attach->called = UACPI_TRUE;
+    return UACPI_STATUS_OK;
+}
+
+static void expect_user_data(
+    uacpi_namespace_node *node, const void *key, void *expected
+)
+{
+    void *value = node;
+
+    ensure_ok_status(uacpi_namespace_node_get_user_data(node, key, &value));
+    if (value != expected)
+        error("user data is %p, expected %p", value, expected);
+}
+
+static void expect_no_user_data(uacpi_namespace_node *node, const void *key)
+{
+    uacpi_status st;
+    void *value;
+
+    st = uacpi_namespace_node_get_user_data(node, key, &value);
+    if (st != UACPI_STATUS_NOT_FOUND)
+        error("expected NOT_FOUND, got %s", uacpi_status_to_string(st));
+}
+
+void test_namespace_node_user_data(void)
+{
+    uacpi_namespace_node *root, *dev0;
+    struct notified_node_attach attach = { 0 };
+    int value_a, value_b;
+    uacpi_status st;
+
+    root = uacpi_namespace_root();
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DEV0", &dev0));
+
+    expect_no_user_data(dev0, &user_data_key_a);
+
+    ensure_ok_status(
+        uacpi_namespace_node_attach_user_data(dev0, &user_data_key_a, &value_a)
+    );
+    st = uacpi_namespace_node_attach_user_data(
+        dev0, &user_data_key_a, &value_b
+    );
+    if (st != UACPI_STATUS_ALREADY_EXISTS)
+        error("expected ALREADY_EXISTS, got %s", uacpi_status_to_string(st));
+
+    ensure_ok_status(
+        uacpi_namespace_node_attach_user_data(
+            dev0, &user_data_key_b, UACPI_NULL
+        )
+    );
+    expect_user_data(dev0, &user_data_key_a, &value_a);
+    expect_user_data(dev0, &user_data_key_b, UACPI_NULL);
+    expect_no_user_data(root, &user_data_key_a);
+
+    ensure_ok_status(
+        uacpi_namespace_node_detach_user_data(dev0, &user_data_key_a)
+    );
+    expect_no_user_data(dev0, &user_data_key_a);
+    expect_user_data(dev0, &user_data_key_b, UACPI_NULL);
+
+    st = uacpi_namespace_node_detach_user_data(dev0, &user_data_key_a);
+    if (st != UACPI_STATUS_NOT_FOUND)
+        error("expected NOT_FOUND, got %s", uacpi_status_to_string(st));
+
+    expect_no_user_data(dev0, UACPI_NULL);
+    ensure_ok_status(
+        uacpi_namespace_node_attach_user_data(dev0, UACPI_NULL, &value_a)
+    );
+    st = uacpi_namespace_node_attach_user_data(dev0, UACPI_NULL, &value_b);
+    if (st != UACPI_STATUS_ALREADY_EXISTS)
+        error("expected ALREADY_EXISTS, got %s", uacpi_status_to_string(st));
+
+    expect_user_data(dev0, UACPI_NULL, &value_a);
+    expect_user_data(dev0, &user_data_key_b, UACPI_NULL);
+    expect_no_user_data(root, UACPI_NULL);
+
+    ensure_ok_status(
+        uacpi_namespace_node_attach_user_data(root, UACPI_NULL, UACPI_NULL)
+    );
+    ensure_ok_status(uacpi_namespace_node_detach_user_data(dev0, UACPI_NULL));
+    expect_no_user_data(dev0, UACPI_NULL);
+    expect_user_data(dev0, &user_data_key_b, UACPI_NULL);
+    expect_user_data(root, UACPI_NULL, UACPI_NULL);
+
+    st = uacpi_namespace_node_attach_user_data(
+        UACPI_NULL, &user_data_key_a, &value_a
+    );
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT, got %s", uacpi_status_to_string(st));
+
+    st = uacpi_namespace_node_get_user_data(dev0, &user_data_key_b, UACPI_NULL);
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT, got %s", uacpi_status_to_string(st));
+
+    ensure_ok_status(
+        uacpi_install_notify_handler(root, attach_to_notified_node, &attach)
+    );
+
+    /*
+     * Without the work threads, the notify handler runs inline while the
+     * interpreter still has the namespace locked.
+     */
+    work_threads_start();
+
+    ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\LOCL"));
+    ensure_ok_status(uacpi_kernel_wait_for_work_completion());
+
+    if (!attach.called)
+        error("the notify handler was never called");
+    if (attach.status != UACPI_STATUS_DENIED) {
+        error(
+            "attach to a temporary node returned %s, expected DENIED",
+            uacpi_status_to_string(attach.status)
+        );
+    }
+
+    ensure_ok_status(
+        uacpi_uninstall_notify_handler(root, attach_to_notified_node)
+    );
+}
+#endif
