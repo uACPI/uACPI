@@ -37,3 +37,17 @@ typedef void *uacpi_thread_id;
 #endif
 
 #endif
+
+#ifndef UACPI_ARCH_DIV64
+#include <uacpi/platform/types.h>
+
+static inline uacpi_u64 uacpi_arch_div64(
+    uacpi_u64 dividend, uacpi_u64 divisor, uacpi_u64 *out_remainder
+)
+{
+    *out_remainder = dividend % divisor;
+    return dividend / divisor;
+}
+
+#define UACPI_ARCH_DIV64 uacpi_arch_div64
+#endif

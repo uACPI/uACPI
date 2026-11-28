@@ -320,8 +320,7 @@ static void write_integer(
         write_one(fb_state, negative ? '-' : fm->prepend_char);
 
     while (value) {
-        remainder = value % fm->base;
-        value /= fm->base;
+        value = UACPI_ARCH_DIV64(value, fm->base, &remainder);
 
         if (fm->base == 16) {
             repr = hex_char(fm->uppercase, remainder);
