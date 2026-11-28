@@ -38,6 +38,16 @@ jobs:
               gcc -c -o /dev/null -Iinclude -Itests/types-override \
                   -DUACPI_OVERRIDE_TYPES "$f"
           done
+
+      - name: Ensure every 64-bit division goes through UACPI_ARCH_DIV64
+        run: |
+          mkdir div64
+          for f in source/*.c; do
+              gcc -m32 -ffreestanding -DUACPI_USE_BUILTIN_STRING -Iinclude \
+                  -include .github/workflows/div64-override.h \
+                  -c -o "div64/$(basename "$f" .c).o" "$f"
+          done
+          ! nm -u div64/*.o | grep -E '__(u?div|u?mod)di3|__u?divmoddi4'
   build-and-run-tests:
     runs-on: ${{ matrix.os }}
 
