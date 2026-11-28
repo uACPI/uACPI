@@ -37,3 +37,26 @@ typedef void *uacpi_thread_id;
 #endif
 
 #endif
+
+/*
+ * Divide 'dividend' by 'divisor', store the remainder into
+ * '*out_remainder' and return the quotient. 'divisor' is never 0.
+ *
+ * The default implementation uses native 64-bit division. Define
+ * UACPI_ARCH_DIV64 to a helper with the same signature if your
+ * platform can't do that, e.g. a 32-bit kernel that doesn't link
+ * against libgcc.
+ */
+#ifndef UACPI_ARCH_DIV64
+#include <uacpi/platform/types.h>
+
+static inline uacpi_u64 uacpi_arch_div64(
+    uacpi_u64 dividend, uacpi_u64 divisor, uacpi_u64 *out_remainder
+)
+{
+    *out_remainder = dividend % divisor;
+    return dividend / divisor;
+}
+
+#define UACPI_ARCH_DIV64 uacpi_arch_div64
+#endif

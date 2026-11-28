@@ -2800,15 +2800,14 @@ static uacpi_status do_binary_math(
             uacpi_error("attempted to divide by zero");
             return UACPI_STATUS_AML_BAD_ENCODING;
         }
-        tgt1->integer = lhs / rhs;
-        res = lhs % rhs;
+        tgt1->integer = UACPI_ARCH_DIV64(lhs, rhs, &res);
         break;
     case UACPI_AML_OP_ModOp:
         if (uacpi_unlikely(rhs == 0)) {
             uacpi_error("attempted to calculate modulo of zero");
             return UACPI_STATUS_AML_BAD_ENCODING;
         }
-        res = lhs % rhs;
+        UACPI_ARCH_DIV64(lhs, rhs, &res);
         break;
     default:
         return UACPI_STATUS_INVALID_ARGUMENT;
@@ -3472,9 +3471,11 @@ static uacpi_status handle_timer(struct execution_context *ctx)
 {
     struct op_context *op_ctx = ctx->cur_op_ctx;
     uacpi_object *dst;
+    uacpi_u64 ns, remainder;
 
     dst = item_array_at(&op_ctx->items, 0)->obj;
-    dst->integer = uacpi_kernel_get_nanoseconds_since_boot() / 100;
+    ns = uacpi_kernel_get_nanoseconds_since_boot();
+    dst->integer = UACPI_ARCH_DIV64(ns, 100, &remainder);
 
     return UACPI_STATUS_OK;
 }
@@ -3510,7 +3511,7 @@ static uacpi_status handle_stall_or_sleep(struct execution_context *ctx)
 static uacpi_status handle_bcd(struct execution_context *ctx)
 {
     struct op_context *op_ctx = ctx->cur_op_ctx;
-    uacpi_u64 src, dst = 0;
+    uacpi_u64 src, digit, dst = 0;
     uacpi_size i;
     uacpi_object *dst_obj;
 
@@ -3533,8 +3534,8 @@ static uacpi_status handle_bcd(struct execution_context *ctx)
         while (src != 0) {
             dst >>= 4;
             i -= 4;
-            dst |= (src % 10) << 60;
-            src /= 10;
+            src = UACPI_ARCH_DIV64(src, 10, &digit);
+            dst |= digit << 60;
         }
 
         dst >>= (i % 64);

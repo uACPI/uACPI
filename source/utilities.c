@@ -237,7 +237,7 @@ uacpi_status uacpi_string_to_integer(
 {
     uacpi_status ret = UACPI_STATUS_INVALID_ARGUMENT;
     uacpi_bool negative = UACPI_FALSE;
-    uacpi_u64 next, value = 0;
+    uacpi_u64 next, remainder, value = 0;
     uacpi_char c = '\0';
 
     while (consume_if(&str, &max_chars, CHAR_TYPE_SPACE));
@@ -275,7 +275,7 @@ uacpi_status uacpi_string_to_integer(
         }
 
         next = (value * base) + next;
-        if ((next / base) != value) {
+        if (UACPI_ARCH_DIV64(next, base, &remainder) != value) {
             value = 0xFFFFFFFFFFFFFFFF;
             goto out;
         }
