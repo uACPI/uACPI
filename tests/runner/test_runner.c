@@ -47,6 +47,12 @@ static const struct api_test {
     { "check-global-lock-nesting", test_global_lock_nesting, 0 },
     { "check-opregion-concurrency", test_opregion_concurrency, 0 },
     { "check-reg-opregions", test_reg_opregions, API_TEST_NO_EC_HANDLER },
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+    {
+        "check-namespace-node-user-data",
+        test_namespace_node_user_data, 0
+    },
+#endif
     { "check-notify-install-handles-oom", test_notify_install_oom, 0 },
     { "check-notify-handlers-dont-deadlock", test_notify_handlers_vs_work, 0 },
     { "check-event-api-doesnt-deadlock", test_event_api_vs_work, 0 },
