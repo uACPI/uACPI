@@ -192,3 +192,15 @@ if (DISABLE_PCI)
         -DUACPI_DISABLE_PCI
     )
 endif ()
+
+if (NOT DEFINED NAMESPACE_NODE_USER_DATA)
+    set(NAMESPACE_NODE_USER_DATA 1)
+endif ()
+
+if (NAMESPACE_NODE_USER_DATA)
+    target_compile_definitions(
+        test-runner
+        PRIVATE
+        -DUACPI_NAMESPACE_NODE_USER_DATA
+    )
+endif ()
