@@ -417,7 +417,9 @@ static uacpi_bool match_ssdt_or_psdt(struct uacpi_installed_table *tbl)
 
 static uacpi_u64 elapsed_ms(uacpi_u64 begin_ns, uacpi_u64 end_ns)
 {
-    return (end_ns - begin_ns) / (1000ull * 1000ull);
+    uacpi_u64 remainder;
+
+    return UACPI_ARCH_DIV64(end_ns - begin_ns, 1000ull * 1000ull, &remainder);
 }
 
 static uacpi_bool warn_on_bad_timesource(uacpi_u64 begin_ts, uacpi_u64 end_ts)
@@ -508,8 +510,11 @@ uacpi_status uacpi_namespace_load(void)
     } else {
         uacpi_u64 ops = g_uacpi_rt_ctx.opcodes_executed;
         uacpi_u64 ops_per_sec = ops * UACPI_NANOSECONDS_PER_SEC;
+        uacpi_u64 remainder;
 
-        ops_per_sec /= end_ts - begin_ts;
+        ops_per_sec = UACPI_ARCH_DIV64(
+            ops_per_sec, end_ts - begin_ts, &remainder
+        );
 
         uacpi_info(
             "successfully loaded %u AML blob%s, %"UACPI_PRIu64" ops in "
