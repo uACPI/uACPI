@@ -7,6 +7,7 @@ void test_global_lock(void);
 void test_global_lock_nesting(void);
 void test_opregion_concurrency(void);
 void test_reg_opregions(void);
+void test_namespace_node_user_data(void);
 void test_bad_checksum_tables(void);
 void test_notify_install_oom(void);
 void test_notify_handlers_vs_work(void);
