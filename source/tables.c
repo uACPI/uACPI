@@ -410,6 +410,7 @@ out:
 }
 
 static uacpi_status initialize_fadt(const void*);
+static uacpi_status install_dsdt(void);
 
 static uacpi_u8 table_checksum(void *table, uacpi_size size)
 {
@@ -750,9 +751,20 @@ static uacpi_status verify_and_install_table(
     table->flags = flags;
     table->origin = origin;
 
+    if (is_fadt) {
+        ret = install_dsdt();
+        if (uacpi_unlikely_error(ret)) {
+            table_array_pop(&tables);
+            return ret;
+        }
+
+        fadt_available = UACPI_TRUE;
+    }
+
     if (out_table == UACPI_NULL)
         return UACPI_STATUS_OK;
 
+    table = table_array_at(&tables, idx);
     table->reference_count++;
     out_table->ptr = virt_addr;
     out_table->index = idx;
@@ -1524,7 +1536,6 @@ static void split_event_blocks(void)
 
 static uacpi_status initialize_fadt(const void *virt)
 {
-    uacpi_status ret;
     struct acpi_fadt *fadt = &g_uacpi_rt_ctx.fadt;
     const struct acpi_sdt_hdr *hdr = virt;
 
@@ -1555,16 +1566,6 @@ static uacpi_status initialize_fadt(const void *virt)
     if (!fadt->x_dsdt)
         fadt->x_dsdt = fadt->dsdt;
 
-    if (fadt->x_dsdt) {
-        ret = table_install_physical_with_origin_unlocked(
-            fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
-            ACPI_DSDT_SIGNATURE, UACPI_NULL
-        );
-        if (uacpi_unlikely(ret != UACPI_STATUS_OK &&
-                           ret != UACPI_STATUS_OVERRIDDEN))
-            return ret;
-    }
-
     /*
      * Unconditionally use 32 bit FACS if it exists, as 64 bit FACS is known
      * to cause issues on some firmware:
@@ -1584,8 +1585,25 @@ static uacpi_status initialize_fadt(const void *virt)
 #endif
     }
 
-    fadt_available = true;
     return UACPI_STATUS_OK;
+}
+
+static uacpi_status install_dsdt(void)
+{
+    uacpi_status ret;
+    struct acpi_fadt *fadt = &g_uacpi_rt_ctx.fadt;
+
+    if (!fadt->x_dsdt)
+        return UACPI_STATUS_OK;
+
+    ret = table_install_physical_with_origin_unlocked(
+        fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
+        ACPI_DSDT_SIGNATURE, UACPI_NULL
+    );
+    if (ret == UACPI_STATUS_OVERRIDDEN)
+        ret = UACPI_STATUS_OK;
+
+    return ret;
 }
 
 uacpi_status uacpi_table_fadt(struct acpi_fadt **out_fadt)
