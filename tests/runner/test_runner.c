@@ -34,6 +34,9 @@
 // The test doesn't want the runner's default root EC handler installed
 #define API_TEST_NO_EC_HANDLER (1 << 2)
 
+// The test wants a FADT whose PM1a event block is in system memory
+#define API_TEST_MMIO_PM1_EVT_BLK (1 << 3)
+
 /*
  * Tests that exercise the API directly instead of evaluating \MAIN, selected
  * by the value that the test case is expected to return.
@@ -82,6 +85,10 @@ static const struct api_test {
 static const struct api_test builtin_api_tests[] = {
     { "resource-tests", run_resource_tests, 0 },
     { "fixed-events", test_fixed_events, 0 },
+    {
+        "mmio-pm1-event-block", test_mmio_pm1_evt_blk,
+        API_TEST_MMIO_PM1_EVT_BLK
+    },
     { "global-lock", test_global_lock, 0 },
     {
         "bad-checksum-tables", test_bad_checksum_tables,
@@ -456,6 +463,8 @@ static void run_test(
 
     g_no_fadt_gpe_blocks = api_test != NULL &&
                            (api_test->flags & API_TEST_NO_FADT_GPE_BLOCKS);
+    g_mmio_pm1_evt_blk = api_test != NULL &&
+                         (api_test->flags & API_TEST_MMIO_PM1_EVT_BLK);
 
     xsdt = make_xsdt(&rsdp, dsdt_path, ssdt_paths);
     g_rsdp = (uacpi_phys_addr)((uintptr_t)&rsdp);

@@ -252,6 +252,9 @@ extern uacpi_phys_addr g_rsdp;
 // Don't describe any GPE blocks in the FADT, must be set prior to make_xsdt
 extern bool g_no_fadt_gpe_blocks;
 
+// Put the PM1a event block in system memory, must be set prior to make_xsdt
+extern bool g_mmio_pm1_evt_blk;
+
 /*
  * The fake hardware that we describe via the FADT. The event registers are
  * emulated closely enough to make it possible to trigger a fixed or a general
