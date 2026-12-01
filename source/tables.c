@@ -1422,8 +1422,10 @@ static void gas_init_system_io(
 
 
 struct register_description {
+    const uacpi_char *name;
     uacpi_size offset, xoffset;
     uacpi_size length_offset;
+    uacpi_u8 expected_bit_width;
 };
 
 #define fadt_offset(field) uacpi_offsetof(struct acpi_fadt, field)
@@ -1434,41 +1436,55 @@ struct register_description {
  */
 static struct register_description fadt_registers[] = {
     {
+        .name = "PM1a_EVT_BLK",
         .offset = fadt_offset(pm1a_evt_blk),
         .xoffset = fadt_offset(x_pm1a_evt_blk),
         .length_offset = fadt_offset(pm1_evt_len),
+        .expected_bit_width = 32,
     },
     {
+        .name = "PM1b_EVT_BLK",
         .offset = fadt_offset(pm1b_evt_blk),
         .xoffset = fadt_offset(x_pm1b_evt_blk),
         .length_offset = fadt_offset(pm1_evt_len),
+        .expected_bit_width = 32,
     },
     {
+        .name = "PM1a_CNT_BLK",
         .offset = fadt_offset(pm1a_cnt_blk),
         .xoffset = fadt_offset(x_pm1a_cnt_blk),
         .length_offset = fadt_offset(pm1_cnt_len),
+        .expected_bit_width = 16,
     },
     {
+        .name = "PM1b_CNT_BLK",
         .offset = fadt_offset(pm1b_cnt_blk),
         .xoffset = fadt_offset(x_pm1b_cnt_blk),
         .length_offset = fadt_offset(pm1_cnt_len),
+        .expected_bit_width = 16,
     },
     {
+        .name = "PM2_CNT_BLK",
         .offset = fadt_offset(pm2_cnt_blk),
         .xoffset = fadt_offset(x_pm2_cnt_blk),
         .length_offset = fadt_offset(pm2_cnt_len),
+        .expected_bit_width = 8,
     },
     {
+        .name = "PM_TMR_BLK",
         .offset = fadt_offset(pm_tmr_blk),
         .xoffset = fadt_offset(x_pm_tmr_blk),
         .length_offset = fadt_offset(pm_tmr_len),
+        .expected_bit_width = 32,
     },
     {
+        .name = "GPE0_BLK",
         .offset = fadt_offset(gpe0_blk),
         .xoffset = fadt_offset(x_gpe0_blk),
         .length_offset = fadt_offset(gpe0_blk_len),
     },
     {
+        .name = "GPE1_BLK",
         .offset = fadt_offset(gpe1_blk),
         .xoffset = fadt_offset(x_gpe1_blk),
         .length_offset = fadt_offset(gpe1_blk_len),
@@ -1478,6 +1494,31 @@ static struct register_description fadt_registers[] = {
 static void *fadt_relative(uacpi_size offset)
 {
     return ((uacpi_u8*)&g_uacpi_rt_ctx.fadt) + offset;
+}
+
+/*
+ * Some firmware reports wrong widths for the PM registers, e.g. 8 bits for
+ * PM1_CNT, which can't hold SLP_TYP and SLP_EN. Every bit the specification
+ * defines for them fits in the expected width, so use that instead.
+ */
+static void ensure_expected_bit_width(
+    const struct register_description *desc, struct acpi_gas *gas
+)
+{
+    if (!gas->address)
+        return;
+
+    if (!desc->expected_bit_width)
+        return;
+
+    if (gas->register_bit_width == desc->expected_bit_width)
+        return;
+
+    uacpi_warn(
+        "FADT %s has unexpected bit width %u, using %u instead",
+        desc->name, gas->register_bit_width, desc->expected_bit_width
+    );
+    gas->register_bit_width = desc->expected_bit_width;
 }
 
 static void convert_registers_to_gas(void)
@@ -1495,10 +1536,10 @@ static void convert_registers_to_gas(void)
         length = *(uacpi_u8*)fadt_relative(desc->length_offset);
         gas = fadt_relative(desc->xoffset);
 
-        if (gas->address)
-            continue;
+        if (!gas->address)
+            gas_init_system_io(gas, legacy_addr, length);
 
-        gas_init_system_io(gas, legacy_addr, length);
+        ensure_expected_bit_width(desc, gas);
     }
 }
 
