@@ -574,6 +574,81 @@ static void test_fadt_with_unmappable_dsdt(void)
     ensure_table_count(count);
 }
 
+static void check_gas_width(
+    const char *name, const struct acpi_gas *gas, uacpi_u8 expected
+)
+{
+    if (gas->register_bit_width != expected) {
+        error(
+            "FADT %s bit width %u doesn't match expected %u\n",
+            name, gas->register_bit_width, expected
+        );
+    }
+}
+
+static void test_fadt_invalid_register_widths(void)
+{
+    struct acpi_fadt fadt, *installed;
+    uacpi_status st;
+
+    init_test_fadt(&fadt);
+    fadt.x_pm1a_evt_blk.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    fadt.x_pm1a_evt_blk.address = 0x900;
+    fadt.x_pm1a_evt_blk.register_bit_width = 64;
+
+    fadt.x_pm1a_cnt_blk.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    fadt.x_pm1a_cnt_blk.address = 0x904;
+    fadt.x_pm1a_cnt_blk.register_bit_width = 32;
+
+    fadt.x_pm2_cnt_blk.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    fadt.x_pm2_cnt_blk.address = 0x950;
+    fadt.x_pm2_cnt_blk.register_bit_width = 32;
+
+    fadt.x_pm_tmr_blk.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    fadt.x_pm_tmr_blk.address = 0x908;
+    fadt.x_pm_tmr_blk.register_bit_width = 16;
+
+    fadt.x_gpe0_blk.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    fadt.x_gpe0_blk.address = 0x920;
+    fadt.x_gpe0_blk.register_bit_width = 128;
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    ensure_ok_status(st);
+
+    st = uacpi_table_fadt(&installed);
+    ensure_ok_status(st);
+
+    check_gas_width("x_pm1a_evt_blk", &installed->x_pm1a_evt_blk, 32);
+    check_gas_width("x_pm1a_cnt_blk", &installed->x_pm1a_cnt_blk, 16);
+    check_gas_width("x_pm1b_cnt_blk", &installed->x_pm1b_cnt_blk, 0);
+    check_gas_width("x_pm2_cnt_blk", &installed->x_pm2_cnt_blk, 8);
+    check_gas_width("x_pm_tmr_blk", &installed->x_pm_tmr_blk, 32);
+    check_gas_width("x_gpe0_blk", &installed->x_gpe0_blk, 128);
+
+    init_test_fadt(&fadt);
+    fadt.pm1a_cnt_blk = 0x904;
+    fadt.pm1_cnt_len = 4;
+    fadt.pm2_cnt_blk = 0x950;
+    fadt.pm2_cnt_len = 4;
+    fadt.pm_tmr_blk = 0x908;
+    fadt.pm_tmr_len = 2;
+    fadt.gpe0_blk = 0x920;
+    fadt.gpe0_blk_len = 16;
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    ensure_ok_status(st);
+
+    st = uacpi_table_fadt(&installed);
+    ensure_ok_status(st);
+
+    check_gas_width("pm1a_cnt_blk", &installed->x_pm1a_cnt_blk, 16);
+    check_gas_width("pm2_cnt_blk", &installed->x_pm2_cnt_blk, 8);
+    check_gas_width("pm_tmr_blk", &installed->x_pm_tmr_blk, 32);
+    check_gas_width("gpe0_blk", &installed->x_gpe0_blk, 128);
+}
+
 static struct {
     const char *name;
     void (*func)(void);
@@ -585,6 +660,7 @@ static struct {
     { "reduced-hardware", test_reduced_hardware },
     { "misaligned-early-tables-buffer", test_misaligned_early_tables_buffer },
     { "fadt-with-unmappable-dsdt", test_fadt_with_unmappable_dsdt },
+    { "fadt-invalid-register-widths", test_fadt_invalid_register_widths },
 };
 
 static arg_spec_t BUILTIN_ARG = ARG_PARAM(
