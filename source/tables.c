@@ -1409,12 +1409,13 @@ static void fadt_ensure_correct_revision(struct acpi_fadt *fadt)
     }
 }
 
-static void gas_init_system_io(
-    struct acpi_gas *gas, uacpi_u64 address, uacpi_u8 byte_size
+static void gas_init(
+    struct acpi_gas *gas, uacpi_u8 address_space_id, uacpi_u64 address,
+    uacpi_u8 byte_size
 )
 {
     gas->address = address;
-    gas->address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    gas->address_space_id = address_space_id;
     gas->register_bit_width = UACPI_MIN(255, byte_size * 8);
     gas->register_bit_offset = 0;
     gas->access_size = 0;
@@ -1532,7 +1533,7 @@ static void convert_registers_to_gas(void)
         gas = fadt_relative(desc->xoffset);
 
         if (!gas->address)
-            gas_init_system_io(gas, legacy_addr, length);
+            gas_init(gas, UACPI_ADDRESS_SPACE_SYSTEM_IO, legacy_addr, length);
 
         ensure_expected_bit_width(desc, gas);
     }
@@ -1551,8 +1552,10 @@ static void split_one_block(
     byte_length = src->register_bit_width / 8;
     byte_length /= 2;
 
-    gas_init_system_io(dst0, src->address, byte_length);
-    gas_init_system_io(dst1, src->address + byte_length, byte_length);
+    gas_init(dst0, src->address_space_id, src->address, byte_length);
+    gas_init(
+        dst1, src->address_space_id, src->address + byte_length, byte_length
+    );
 }
 
 static void split_event_blocks(void)
