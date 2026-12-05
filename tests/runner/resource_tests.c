@@ -2802,9 +2802,15 @@ static void run_native_resource_tests(void)
 
         AML_END_TAG,
     };
+    static const uint8_t irq_aml[] = {
+        0x23, 0x20, 0x00, 0x21,
+
+        AML_END_TAG,
+    };
     uacpi_resource *resource;
     uacpi_resource_gpio_connection *gpio;
     uacpi_resource_i2c_connection *i2c;
+    uacpi_resource_irq *irq;
 
     resource = do_calloc(1, sizeof(*resource));
     resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
@@ -2835,6 +2841,19 @@ static void run_native_resource_tests(void)
     expect_native_encodes(
         "I2CFromPointers", resource, i2c_aml, sizeof(i2c_aml)
     );
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_IRQ;
+    resource->length = sizeof(*resource);
+    irq = &resource->irq;
+    irq->length_kind = UACPI_RESOURCE_LENGTH_KIND_DONT_CARE;
+    irq->triggering = UACPI_TRIGGERING_EDGE;
+    irq->polarity = UACPI_POLARITY_ACTIVE_HIGH;
+    irq->sharing = UACPI_EXCLUSIVE;
+    irq->wake_capability = UACPI_WAKE_CAPABLE;
+    irq->num_irqs = 1;
+    irq->irqs[0] = 5;
+    expect_native_encodes("IrqWakeCapable", resource, irq_aml, sizeof(irq_aml));
 
     free(resource);
 }
