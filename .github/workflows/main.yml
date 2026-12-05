@@ -114,5 +114,9 @@ jobs:
         run: python3 ${{ github.workspace }}/tests/run_tests.py --bitness=32 --large --barebones
 
       - if: ${{ matrix.os != 'macos-latest' }}
+        name: Run tests (32-bit, 32-bit physical addresses)
+        run: python3 ${{ github.workspace }}/tests/run_tests.py --bitness=32 --phys-addr-is-32bits --large --barebones
+
+      - if: ${{ matrix.os != 'macos-latest' }}
         name: Run tests (OpenWatcom)
         run: python3 ${{ github.workspace }}/tests/run_tests.py --large --barebones --watcom
