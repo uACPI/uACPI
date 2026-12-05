@@ -2274,12 +2274,22 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             uacpi_u8 i, *array_size, bytes = 1;
             uacpi_u16 mask = 0;
 
-            array_size = NATIVE_OFFSET(resource, insn->f3.arg2);
-            for (i = 0; i < *array_size; ++i)
-                mask |= 1 << src[i];
-
             if (insn->code == UACPI_RESOURCE_CONVERT_OPCODE_PACKED_ARRAY_16)
                 bytes = 2;
+
+            array_size = NATIVE_OFFSET(resource, insn->f3.arg2);
+            for (i = 0; i < *array_size; ++i) {
+                if (uacpi_unlikely(src[i] >= bytes * 8)) {
+                    uacpi_error(
+                        "IRQ or DMA channel %u is out of range, max is %u",
+                        src[i], (bytes * 8) - 1
+                    );
+                    ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+                    return UACPI_ITERATION_DECISION_BREAK;
+                }
+
+                mask |= 1 << src[i];
+            }
 
             uacpi_memcpy(dst, &mask, bytes);
             break;
