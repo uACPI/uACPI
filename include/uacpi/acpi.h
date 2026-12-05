@@ -85,7 +85,7 @@ UACPI_PACKED(struct acpi_sdt_hdr {
     uacpi_char oemid[6];
     uacpi_char oem_table_id[8];
     uacpi_u32 oem_revision;
-    uacpi_u32 creator_id;
+    uacpi_char creator_id[4];
     uacpi_u32 creator_revision;
 })
 UACPI_EXPECT_SIZEOF(struct acpi_sdt_hdr, 36);
