@@ -1703,7 +1703,9 @@ static uacpi_status handle_load(struct execution_context *ctx)
             goto error_out;
         }
 
-        src_table = uacpi_kernel_map(op_region->offset, op_region->length);
+        src_table = uacpi_system_memory_map(
+            op_region->offset, op_region->length
+        );
         if (uacpi_unlikely(src_table == UACPI_MAP_FAILED)) {
             uacpi_error(
                 "Load: failed to map operation region "

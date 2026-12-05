@@ -19,6 +19,8 @@ static inline uacpi_bool uacpi_range_fits(
 
 #define uacpi_phys_range_fits(base, length) \
     uacpi_range_fits(base, length, (uacpi_phys_addr)-1)
+#define uacpi_io_range_fits(base, length) \
+    uacpi_range_fits(base, length, (uacpi_io_addr)-1)
 
 #define UACPI_PTR_TO_VIRT_ADDR(ptr)   ((uacpi_virt_addr)(ptr))
 #define UACPI_VIRT_ADDR_TO_PTR(vaddr) ((void*)(vaddr))

@@ -97,11 +97,17 @@ void uacpi_builtin_mmio_write64(void *ptr, uacpi_u64 data);
 #define uacpi_mmio_write64 uacpi_builtin_mmio_write64
 #endif
 
+void *uacpi_system_memory_map(uacpi_u64 address, uacpi_u64 length);
+
 uacpi_status uacpi_system_memory_read(
     void *ptr, uacpi_size offset, uacpi_u8 width, uacpi_u64 *out
 );
 uacpi_status uacpi_system_memory_write(
     void *ptr, uacpi_size offset, uacpi_u8 width, uacpi_u64 in
+);
+
+uacpi_status uacpi_system_io_map(
+    uacpi_u64 base, uacpi_u64 length, uacpi_handle *out_handle
 );
 
 uacpi_status uacpi_system_io_read(
