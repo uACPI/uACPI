@@ -2836,6 +2836,28 @@ static void res_init_I2CFromPointers(uacpi_resource *resource)
     i2c->connection_speed = 100000;
 }
 
+TEST_CASE_AML(
+    IrqWakeCapable,
+    {
+        0x23, 0x20, 0x00, 0x21,
+
+        AML_END_TAG,
+    }
+)
+static void res_init_IrqWakeCapable(uacpi_resource *resource)
+{
+    uacpi_resource_irq *irq = &resource->irq;
+
+    resource->type = UACPI_RESOURCE_TYPE_IRQ;
+    irq->length_kind = UACPI_RESOURCE_LENGTH_KIND_DONT_CARE;
+    irq->triggering = UACPI_TRIGGERING_EDGE;
+    irq->polarity = UACPI_POLARITY_ACTIVE_HIGH;
+    irq->sharing = UACPI_EXCLUSIVE;
+    irq->wake_capability = UACPI_WAKE_CAPABLE;
+    irq->num_irqs = 1;
+    irq->irqs[0] = 5;
+}
+
 struct encode_test_case {
     const char *name;
     void (*init)(uacpi_resource *resource);
@@ -2854,6 +2876,7 @@ struct encode_test_case {
 static const struct encode_test_case encode_test_cases[] = {
     ENCODE_TEST_CASE(GpioIoFromPointers),
     ENCODE_TEST_CASE(I2CFromPointers),
+    ENCODE_TEST_CASE(IrqWakeCapable),
 };
 
 static void run_encode_resource_tests(void)
