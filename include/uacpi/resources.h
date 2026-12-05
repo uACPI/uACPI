@@ -321,7 +321,7 @@ typedef struct uacpi_resource_start_dependent {
 } uacpi_resource_start_dependent;
 
 typedef struct uacpi_resource_vendor_defined {
-    uacpi_u8 length;
+    uacpi_u16 length;
     uacpi_u8 data[];
 } uacpi_resource_vendor;
 
