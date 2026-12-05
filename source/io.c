@@ -1104,14 +1104,17 @@ uacpi_status uacpi_map_gas_noalloc(
 )
 {
     uacpi_status ret;
-    uacpi_u8 access_bit_width, total_width;
+    uacpi_u8 access_bit_width, total_width, mapping_size;
 
     ret = gas_validate(gas, &access_bit_width, &total_width);
     if (ret != UACPI_STATUS_OK)
         return ret;
 
+    mapping_size = UACPI_ALIGN_UP(total_width, access_bit_width, uacpi_u8);
+    mapping_size /= 8;
+
     if (gas->address_space_id == UACPI_ADDRESS_SPACE_SYSTEM_MEMORY) {
-        out_mapped->mapping = uacpi_kernel_map(gas->address, total_width / 8);
+        out_mapped->mapping = uacpi_kernel_map(gas->address, mapping_size);
         if (uacpi_unlikely(out_mapped->mapping == UACPI_MAP_FAILED))
             return UACPI_STATUS_MAPPING_FAILED;
 
@@ -1119,7 +1122,9 @@ uacpi_status uacpi_map_gas_noalloc(
         out_mapped->write = uacpi_system_memory_write;
         out_mapped->unmap = uacpi_kernel_unmap;
     } else { // IO, validated by gas_validate above
-        ret = uacpi_kernel_io_map(gas->address, total_width / 8, &out_mapped->mapping);
+        ret = uacpi_kernel_io_map(
+            gas->address, mapping_size, &out_mapped->mapping
+        );
         if (uacpi_unlikely_error(ret))
             return ret;
 
@@ -1128,6 +1133,7 @@ uacpi_status uacpi_map_gas_noalloc(
         out_mapped->unmap = unmap_gas_io;
     }
 
+    out_mapped->mapping_size = mapping_size;
     out_mapped->access_bit_width = access_bit_width;
     out_mapped->total_bit_width = total_width;
     out_mapped->bit_offset = gas->register_bit_offset;
@@ -1158,7 +1164,7 @@ uacpi_status uacpi_map_gas(
 
 void uacpi_unmap_gas_nofree(uacpi_mapped_gas *gas)
 {
-    gas->unmap(gas->mapping, gas->access_bit_width / 8);
+    gas->unmap(gas->mapping, gas->mapping_size);
 }
 
 void uacpi_unmap_gas(uacpi_mapped_gas *gas)
