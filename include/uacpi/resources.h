@@ -565,7 +565,7 @@ typedef struct uacpi_resource_pin_group_function {
     uacpi_u8 revision_id;
     uacpi_u8 sharing;
     uacpi_u8 direction;
-    uacpi_u16 function;
+    uacpi_u16 function_number;
     uacpi_u16 vendor_data_length;
     uacpi_resource_source source;
     uacpi_resource_label label;
