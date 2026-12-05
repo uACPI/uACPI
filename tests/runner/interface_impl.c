@@ -534,7 +534,7 @@ static void *do_map(uacpi_phys_addr addr, uacpi_size len)
 
             printf(
                 "WARN: remapping physical 0x%016" PRIX64 " with size %zu\n",
-                addr, len
+                (uint64_t)addr, len
             );
         }
 
