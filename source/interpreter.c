@@ -294,6 +294,7 @@ struct call_frame {
 
     uacpi_object *args[7];
     uacpi_object *locals[8];
+    uacpi_object *last_result;
 
     struct op_context_array pending_ops;
     struct code_block_array code_blocks;
@@ -4624,27 +4625,46 @@ static uacpi_status handle_code_block(struct execution_context *ctx)
     return begin_block_execution(ctx);
 }
 
-static uacpi_status handle_return(struct execution_context *ctx)
+static uacpi_status method_set_ret_object(
+    struct execution_context *ctx, uacpi_object *src
+)
 {
     uacpi_status ret;
-    uacpi_object *dst = UACPI_NULL, *src;
+    uacpi_object *dst = UACPI_NULL;
     enum uacpi_assign_behavior behavior;
 
-    ctx->cur_frame->code_offset = ctx->cur_frame->method->size;
     ret = method_get_ret_object(ctx, &dst);
-
     if (uacpi_unlikely_error(ret))
         return ret;
     if (dst == UACPI_NULL)
         return UACPI_STATUS_OK;
-
-    src = item_array_at(&ctx->cur_op_ctx->items, 0)->obj;
 
     behavior = UACPI_ASSIGN_BEHAVIOR_DEEP_COPY;
     if (uacpi_object_is_exclusively_owned(src))
         behavior = UACPI_ASSIGN_BEHAVIOR_SHALLOW_COPY;
 
     return uacpi_object_assign(dst, src, behavior);
+}
+
+static uacpi_status handle_return(struct execution_context *ctx)
+{
+    ctx->cur_frame->code_offset = ctx->cur_frame->method->size;
+
+    return method_set_ret_object(
+        ctx, item_array_at(&ctx->cur_op_ctx->items, 0)->obj
+    );
+}
+
+static uacpi_status return_last_result(struct execution_context *ctx)
+{
+    struct call_frame *frame = ctx->cur_frame;
+
+    if (frame->last_result == UACPI_NULL)
+        return UACPI_STATUS_OK;
+    if (frame->method->named_objects_persist)
+        return UACPI_STATUS_OK;
+
+    return method_set_ret_object(ctx, frame->last_result);
 }
 
 static void refresh_ctx_pointers(struct execution_context *ctx)
@@ -4666,6 +4686,14 @@ static void refresh_ctx_pointers(struct execution_context *ctx)
 static uacpi_bool ctx_has_non_preempted_op(struct execution_context *ctx)
 {
     return ctx->cur_op_ctx && !ctx->cur_op_ctx->preempted;
+}
+
+static uacpi_bool op_begins_statement(struct execution_context *ctx)
+{
+    if (ctx->cur_op_ctx != UACPI_NULL)
+        return UACPI_FALSE;
+
+    return ctx->cur_op->code != UACPI_AML_OP_ElseOp;
 }
 
 enum op_trace_action_type {
@@ -5048,7 +5076,25 @@ static void call_frame_clear(struct call_frame *frame)
     for (i = 0; i < 8; ++i)
         uacpi_object_unref(frame->locals[i]);
 
+    uacpi_object_unref(frame->last_result);
     uacpi_method_unref(frame->method);
+}
+
+static void frame_clear_last_result(struct call_frame *frame)
+{
+    uacpi_object_unref(frame->last_result);
+    frame->last_result = UACPI_NULL;
+}
+
+static void frame_set_last_result(struct call_frame *frame, uacpi_object *obj)
+{
+    frame_clear_last_result(frame);
+    if (obj == UACPI_NULL)
+        return;
+
+    obj = uacpi_unwrap_internal_reference(obj);
+    uacpi_object_ref(obj);
+    frame->last_result = obj;
 }
 
 static uacpi_u8 parse_op_generates_item[0x100] = {
@@ -6174,8 +6220,10 @@ static uacpi_status exec_op(struct execution_context *ctx)
             struct item *dst;
             uacpi_bool transfer;
 
-            if (!ctx->prev_op_ctx)
+            if (!ctx->prev_op_ctx) {
+                frame_set_last_result(frame, item->obj);
                 break;
+            }
 
             switch (prev_op) {
             case UACPI_PARSE_OP_TERM_ARG_UNWRAP_INTERNAL:
@@ -6637,6 +6685,10 @@ uacpi_status uacpi_execute_control_method(
                 continue;
 
             if (!call_frame_has_code(ctx->cur_frame)) {
+                ret = return_last_result(ctx);
+                if (uacpi_unlikely_error(ret))
+                    goto handle_method_abort;
+
                 ctx_reload_post_ret(ctx);
                 continue;
             }
@@ -6644,6 +6696,9 @@ uacpi_status uacpi_execute_control_method(
             ret = get_op(ctx);
             if (uacpi_unlikely_error(ret))
                 goto handle_method_abort;
+
+            if (op_begins_statement(ctx))
+                frame_clear_last_result(ctx->cur_frame);
 
             trace_op(ctx->cur_op, OP_TRACE_ACTION_BEGIN);
         }
