@@ -232,7 +232,8 @@ enum uacpi_resource_convert_opcode {
      * Set the serial type at 'aml_offset' to the value stored at
      * 'native_offset'. Load the vendor data to the offset at aml_size,
      * the length is read from 'vendor_data_length', and the data is copied from
-     * 'vendor_data'.
+     * 'vendor_data'. The type data length is written as the
+     * extra-type-specific-size + 'vendor_data_length'.
      */
     UACPI_RESOURCE_CONVERT_OPCODE_SERIAL_TYPE_SPECIFIC,
 
