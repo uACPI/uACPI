@@ -135,7 +135,7 @@ enum uacpi_resource_convert_opcode {
      * native -> AML:
      * Load the resource length into the accumulator.
      */
-    UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_32,
+    UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_16,
 
     /*
      * AML -> native:

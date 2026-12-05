@@ -633,13 +633,13 @@ static const struct uacpi_resource_convert_instruction convert_fixed_dma[] = {
 };
 
 static const struct uacpi_resource_convert_instruction convert_vendor_type0[] = {
-    OP(LOAD_AML_SIZE_32, NATIVE_F(vendor, length)),
+    OP(LOAD_AML_SIZE_16, NATIVE_F(vendor, length)),
     OP(FIELD_8, AML_F(vendor_defined_type0, byte_data), NATIVE_F(vendor, data)),
     END(),
 };
 
 static const struct uacpi_resource_convert_instruction convert_vendor_type1[] = {
-    OP(LOAD_AML_SIZE_32, NATIVE_F(vendor, length)),
+    OP(LOAD_AML_SIZE_16, NATIVE_F(vendor, length)),
     OP(FIELD_8, AML_F(vendor_defined_type1, byte_data), NATIVE_F(vendor, data)),
     END(),
 };
@@ -1758,9 +1758,9 @@ static uacpi_iteration_decision do_aml_resource_to_native(
             break;
         }
 
-        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_32:
+        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_16:
             accumulator = aml_size;
-            uacpi_memcpy(dst, &accumulator, 4);
+            uacpi_memcpy(dst, &aml_size, sizeof(uacpi_u16));
             break;
 
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_SOURCE:
@@ -2292,7 +2292,7 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             *dst |= *src << insn->f3.imm;
             break;
 
-        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_32:
+        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_16:
             accumulator = aml_size;
             break;
 
