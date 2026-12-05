@@ -363,10 +363,10 @@ typedef struct uacpi_io_connection_flags {
 } uacpi_io_connection_flags;
 
 // pull_configuration
-#define UACPI_PIN_CONFIG_DEFAULT 0x00
-#define UACPI_PIN_CONFIG_PULL_UP 0x01
-#define UACPI_PIN_CONFIG_PULL_DOWN 0x02
-#define UACPI_PIN_CONFIG_NO_PULL 0x03
+#define UACPI_PULL_DEFAULT 0x00
+#define UACPI_PULL_UP 0x01
+#define UACPI_PULL_DOWN 0x02
+#define UACPI_PULL_NONE 0x03
 
 typedef struct uacpi_resource_gpio_connection {
     uacpi_u8 revision_id;
