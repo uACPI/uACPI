@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <uacpi/internal/resources.h> // This is private API, but we have to use it for tests here.
 #include <uacpi/resources.h>
 
@@ -2377,6 +2378,25 @@ TEST_CASE_AML(
     }
 )
 
+TEST_CASE_AML(
+    ExtendedIrqTooManyInterrupts,
+    {
+        0x89, 0x06, 0x00, 0x01, 0xFF, 0x05, 0x00, 0x00,
+        0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    ExtendedIrqWithoutInterrupts,
+    {
+        0x89, 0x02, 0x00, 0x01, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
 struct malformed_resource_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2392,6 +2412,8 @@ struct malformed_resource_test_case {
 
 static const struct malformed_resource_test_case malformed_resource_tests[] = {
     MALFORMED_RESOURCE_TEST_CASE(GpioIntBadVendorDataOffset),
+    MALFORMED_RESOURCE_TEST_CASE(ExtendedIrqTooManyInterrupts),
+    MALFORMED_RESOURCE_TEST_CASE(ExtendedIrqWithoutInterrupts),
 };
 
 static void run_malformed_resource_tests(void)
@@ -2426,6 +2448,55 @@ static void run_malformed_resource_tests(void)
     }
 }
 
+static void res_init_ExtendedIrqWithoutInterrupts(uacpi_resource *resource)
+{
+    resource->type = UACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+}
+
+struct malformed_native_test_case {
+    const char *name;
+    void (*init)(uacpi_resource *resource);
+};
+
+#define MALFORMED_NATIVE_TEST_CASE(name) \
+    {                                    \
+        #name,                           \
+        res_init_##name,                 \
+    }
+
+static const struct malformed_native_test_case malformed_native_tests[] = {
+    MALFORMED_NATIVE_TEST_CASE(ExtendedIrqWithoutInterrupts),
+};
+
+static void run_malformed_native_tests(void)
+{
+    const struct malformed_native_test_case *test;
+    uacpi_resources resources;
+    uacpi_resource *resource;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(malformed_native_tests); i++) {
+        test = &malformed_native_tests[i];
+        printf("Running malformed native resource test '%s'...", test->name);
+
+        resource = do_calloc(1, sizeof(*resource));
+        resource->length = sizeof(*resource);
+        test->init(resource);
+
+        resources.length = resource->length;
+        resources.entries = resource;
+
+        ret = uacpi_native_resources_to_aml(&resources, &resource_template);
+        if (ret != UACPI_STATUS_INVALID_ARGUMENT)
+            error("to_aml returned %s\n", uacpi_status_to_string(ret));
+
+        free(resource);
+        puts("OK");
+    }
+}
+
 static bool have_offset(const struct test_case *test, size_t offset)
 {
     size_t i;
@@ -2443,6 +2514,7 @@ void run_resource_tests(void)
     size_t i;
 
     run_malformed_resource_tests();
+    run_malformed_native_tests();
 
     if (sizeof(void*) == 4) {
         /*
