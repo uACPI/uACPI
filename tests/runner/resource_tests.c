@@ -2861,6 +2861,11 @@ static void run_native_resource_tests(void)
         "I2CFromPointers", resource, i2c_aml, sizeof(i2c_aml)
     );
 
+    i2c->common.type_data_length = 0x55;
+    expect_native_encodes(
+        "I2CDerivedTypeDataLength", resource, i2c_aml, sizeof(i2c_aml)
+    );
+
     memset(resource, 0, sizeof(*resource));
     resource->type = UACPI_RESOURCE_TYPE_IRQ;
     resource->length = sizeof(*resource);
