@@ -157,12 +157,16 @@ static uacpi_bool firmware_table_install_failed(uacpi_status ret)
     }
 }
 
+static uacpi_bool table_address_fits(uacpi_u64 address)
+{
+    return uacpi_phys_range_fits(address, sizeof(struct acpi_sdt_hdr));
+}
+
 static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
                                           uacpi_size entry_size)
 {
     struct uacpi_rxsdt *rxsdt;
     uacpi_size i, entry_bytes, map_len = sizeof(*rxsdt);
-    uacpi_phys_addr entry_addr;
     uacpi_status ret;
 
     rxsdt = uacpi_kernel_map(rxsdt_addr, map_len);
@@ -201,9 +205,17 @@ static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
         if (!entry_phys_addr_large)
             continue;
 
-        entry_addr = uacpi_truncate_phys_addr_with_warn(entry_phys_addr_large);
+        if (uacpi_unlikely(!table_address_fits(entry_phys_addr_large))) {
+            uacpi_warn(
+                "skipping table at 0x%016"UACPI_PRIX64": outside of the "
+                "physical address space", UACPI_FMT64(entry_phys_addr_large)
+            );
+            continue;
+        }
+
         ret = uacpi_table_install_physical_with_origin(
-            entry_addr, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_NULL
+            (uacpi_phys_addr)entry_phys_addr_large,
+            UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_NULL
         );
         if (uacpi_unlikely(firmware_table_install_failed(ret)))
             goto error_out;
@@ -214,6 +226,26 @@ static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
 error_out:
     uacpi_kernel_unmap(rxsdt, map_len);
     return ret;
+}
+
+static uacpi_bool rsdp_has_usable_xsdt(const struct acpi_rsdp *rsdp)
+{
+    if (rsdp->revision <= 1)
+        return UACPI_FALSE;
+    if (!rsdp->xsdt_addr)
+        return UACPI_FALSE;
+    if (uacpi_check_flag(UACPI_FLAG_BAD_XSDT))
+        return UACPI_FALSE;
+
+    if (uacpi_unlikely(!table_address_fits(rsdp->xsdt_addr))) {
+        uacpi_warn(
+            "XSDT at 0x%016"UACPI_PRIX64" is outside of the physical address "
+            "space, using the RSDT", UACPI_FMT64(rsdp->xsdt_addr)
+        );
+        return UACPI_FALSE;
+    }
+
+    return UACPI_TRUE;
 }
 
 static uacpi_status initialize_from_rsdp(void)
@@ -236,10 +268,8 @@ static uacpi_status initialize_from_rsdp(void)
 
     dump_table_header(rsdp_phys, rsdp);
 
-    if (rsdp->revision > 1 && rsdp->xsdt_addr &&
-        !uacpi_check_flag(UACPI_FLAG_BAD_XSDT))
-    {
-        rxsdt = uacpi_truncate_phys_addr_with_warn(rsdp->xsdt_addr);
+    if (rsdp_has_usable_xsdt(rsdp)) {
+        rxsdt = (uacpi_phys_addr)rsdp->xsdt_addr;
         rxsdt_entry_size = 8;
     } else {
         rxsdt = (uacpi_phys_addr)rsdp->rsdt_addr;
@@ -380,8 +410,8 @@ uacpi_status uacpi_initialize_tables(void)
             uacpi_status ret;
 
             ret = table_install_physical_with_origin_unlocked(
-                fadt->x_firmware_ctrl, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
-                ACPI_FACS_SIGNATURE, &tbl
+                (uacpi_phys_addr)fadt->x_firmware_ctrl,
+                UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, ACPI_FACS_SIGNATURE, &tbl
             );
             if (uacpi_unlikely(firmware_table_install_failed(ret)))
                 return ret;
@@ -848,6 +878,14 @@ static uacpi_status handle_table_override(
         );
         return ret;
     case UACPI_TABLE_INSTALLATION_DISPOSITION_PHYSICAL_OVERRIDE:
+        if (uacpi_unlikely(!table_address_fits(address))) {
+            uacpi_error(
+                "override table at 0x%016"UACPI_PRIX64" is outside of the "
+                "physical address space", UACPI_FMT64(address)
+            );
+            return UACPI_STATUS_MAPPING_FAILED;
+        }
+
         return table_install_physical_with_origin_unlocked(
             (uacpi_phys_addr)address,
             UACPI_TABLE_ORIGIN_HOST_PHYSICAL,
@@ -1677,6 +1715,17 @@ static uacpi_status initialize_fadt(const void *virt)
     if (!fadt->x_dsdt)
         fadt->x_dsdt = fadt->dsdt;
 
+    if (uacpi_unlikely(!table_address_fits(fadt->x_dsdt))) {
+        if (fadt->dsdt) {
+            uacpi_warn(
+                "X_DSDT 0x%016"UACPI_PRIX64" is outside of the physical "
+                "address space, using DSDT 0x%08X",
+                UACPI_FMT64(fadt->x_dsdt), fadt->dsdt
+            );
+            fadt->x_dsdt = fadt->dsdt;
+        }
+    }
+
     /*
      * Unconditionally use 32 bit FACS if it exists, as 64 bit FACS is known
      * to cause issues on some firmware:
@@ -1688,6 +1737,14 @@ static uacpi_status initialize_fadt(const void *virt)
      */
     if (fadt->firmware_ctrl)
         fadt->x_firmware_ctrl = fadt->firmware_ctrl;
+
+    if (uacpi_unlikely(!table_address_fits(fadt->x_firmware_ctrl))) {
+        uacpi_warn(
+            "FACS at 0x%016"UACPI_PRIX64" is outside of the physical address "
+            "space, ignoring it", UACPI_FMT64(fadt->x_firmware_ctrl)
+        );
+        fadt->x_firmware_ctrl = 0;
+    }
 
     if (!uacpi_is_hardware_reduced()) {
         convert_registers_to_gas();
@@ -1707,8 +1764,16 @@ static uacpi_status install_dsdt(void)
     if (!fadt->x_dsdt)
         return UACPI_STATUS_OK;
 
+    if (uacpi_unlikely(!table_address_fits(fadt->x_dsdt))) {
+        uacpi_error(
+            "DSDT at 0x%016"UACPI_PRIX64" is outside of the physical address "
+            "space", UACPI_FMT64(fadt->x_dsdt)
+        );
+        return UACPI_STATUS_MAPPING_FAILED;
+    }
+
     ret = table_install_physical_with_origin_unlocked(
-        fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
+        (uacpi_phys_addr)fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
         ACPI_DSDT_SIGNATURE, UACPI_NULL
     );
     if (uacpi_unlikely(firmware_table_install_failed(ret)))
