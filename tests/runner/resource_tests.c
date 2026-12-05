@@ -2839,6 +2839,49 @@ static void run_native_resource_tests(void)
     free(resource);
 }
 
+static void test_vendor_long_large(void)
+{
+    uint8_t aml[305] = { 0x84, 0x2C, 0x01, 0x01 };
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource_vendor_typed *vendor;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+    size_t i;
+
+    printf("Running resource test 'VendorLongLarge'...");
+
+    for (i = 4; i < 303; i++)
+        aml[i] = (uint8_t)i;
+    aml[303] = 0x79;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = sizeof(aml);
+
+    ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+    ensure_ok_status(ret);
+
+    vendor = &resources->entries->vendor_typed;
+    if (vendor->length != 300)
+        error("bad vendor data length %u\n", vendor->length);
+    if (vendor->sub_type != 0x01)
+        error("bad sub type 0x%02X\n", vendor->sub_type);
+    if (memcmp(vendor->uuid, &aml[4], sizeof(vendor->uuid)) != 0)
+        error("bad UUID\n");
+
+    ret = uacpi_native_resources_to_aml(resources, &resource_template);
+    ensure_ok_status(ret);
+
+    if (resource_template->buffer->size != sizeof(aml))
+        error("bad AML size %zu\n", resource_template->buffer->size);
+    if (memcmp(resource_template->buffer->byte_data, aml, sizeof(aml)) != 0)
+        error("AML doesn't match\n");
+
+    uacpi_free_resources(resources);
+    uacpi_object_unref(resource_template);
+    puts("OK");
+}
+
 static void test_i2c_large_vendor_data(void)
 {
     uint8_t aml[278] = {
@@ -2908,6 +2951,7 @@ void run_resource_tests(void)
     run_reencode_resource_tests();
     run_native_resource_tests();
     test_i2c_large_vendor_data();
+    test_vendor_long_large();
 
     if (sizeof(void*) == 4) {
         /*
