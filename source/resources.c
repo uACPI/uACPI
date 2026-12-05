@@ -2270,7 +2270,6 @@ static uacpi_iteration_decision do_native_resource_to_aml(
     uacpi_u8 pc = 0;
     uacpi_u8 *dst_base, *src, *dst;
     uacpi_u32 aml_size, base_aml_size_with_header, accumulator = 0;
-    void *resource_end;
 
     spec = resource_spec_from_native(resource);
     aml_size = aml_size_for_native_resource(resource, spec);
@@ -2284,7 +2283,6 @@ static uacpi_iteration_decision do_native_resource_to_aml(
     base_aml_size_with_header += aml_resource_kind_to_header_size[
         spec->resource_kind
     ];
-    resource_end = PTR_AT(resource, spec->native_size);
 
     if (spec->resource_kind == UACPI_AML_RESOURCE_KIND_LARGE) {
         *dst_base = ACPI_LARGE_ITEM | type_to_aml_resource[spec->type];
@@ -2385,23 +2383,34 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             accumulator *= sizeof(uacpi_u16);
             break;
 
-        case UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE:
+        case UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE: {
+            uacpi_u16 *pin_table;
+
             /*
              * The pin table resides right at the end of the base resource,
              * set the offset to it in the AML we're encoding.
              */
             uacpi_memcpy(dst, &base_aml_size_with_header, sizeof(uacpi_u16));
 
-            /*
-             * Copy the actual data. It also resides right at the end of the
-             * native base resource.
-             */
+            if (accumulator == 0)
+                break;
+
+            uacpi_memcpy(&pin_table, NATIVE_OFFSET(resource, insn->f3.arg2),
+                         sizeof(void*));
+            if (uacpi_unlikely(pin_table == UACPI_NULL)) {
+                uacpi_error(
+                    "pin_table_length is %u, but pointer is NULL",
+                    accumulator / 2
+                );
+                ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+                return UACPI_ITERATION_DECISION_BREAK;
+            }
+
             uacpi_memcpy(
-                dst_base + base_aml_size_with_header,
-                resource_end,
-                accumulator
+                dst_base + base_aml_size_with_header, pin_table, accumulator
             );
             break;
+        }
 
         case UACPI_RESOURCE_CONVERT_OPCODE_VENDOR_DATA: {
             uacpi_u16 vendor_data_length, vendor_data_offset;
@@ -2464,6 +2473,8 @@ static uacpi_iteration_decision do_native_resource_to_aml(
 
         case UACPI_RESOURCE_CONVERT_OPCODE_SERIAL_TYPE_SPECIFIC: {
             uacpi_u8 serial_type = *src;
+            uacpi_u8 *vendor_data;
+
             *dst = serial_type;
 
             ctx->st = validate_aml_serial_type(serial_type);
@@ -2480,11 +2491,7 @@ static uacpi_iteration_decision do_native_resource_to_aml(
                 return UACPI_ITERATION_DECISION_BREAK;
             }
 
-            // Rebase the end pointer & size now that we know the serial type
-            resource_end = PTR_AT(
-                resource_end,
-                aml_serial_resource_to_extra_native_size[serial_type]
-            );
+            // Rebase the size now that we know the serial type
             base_aml_size_with_header += aml_serial_resource_to_extra_aml_size[
                 serial_type
             ];
@@ -2493,11 +2500,19 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             if (accumulator == 0)
                 break;
 
+            vendor_data = resource->serial_bus_common.vendor_data;
+            if (uacpi_unlikely(vendor_data == UACPI_NULL)) {
+                uacpi_error(
+                    "vendor_data_length is %u, but pointer is NULL",
+                    accumulator
+                );
+                ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+                return UACPI_ITERATION_DECISION_BREAK;
+            }
+
             // Copy vendor data
             uacpi_memcpy(
-                dst_base + base_aml_size_with_header,
-                resource_end,
-                accumulator
+                dst_base + base_aml_size_with_header, vendor_data, accumulator
             );
             break;
         }
