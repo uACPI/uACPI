@@ -5,17 +5,20 @@
 #include <uacpi/internal/log.h>
 #include <uacpi/internal/stdlib.h>
 
-static inline uacpi_phys_addr uacpi_truncate_phys_addr_with_warn(uacpi_u64 large_addr)
+static inline uacpi_bool uacpi_range_fits(
+    uacpi_u64 base, uacpi_u64 length, uacpi_u64 max
+)
 {
-    if (sizeof(uacpi_phys_addr) < 8 && large_addr > 0xFFFFFFFF) {
-        uacpi_warn(
-            "truncating a physical address 0x%"UACPI_PRIX64
-            " outside of address space\n", UACPI_FMT64(large_addr)
-        );
-    }
+    if (base > max)
+        return UACPI_FALSE;
+    if (length == 0)
+        return UACPI_TRUE;
 
-    return (uacpi_phys_addr)large_addr;
+    return length - 1 <= max - base;
 }
+
+#define uacpi_phys_range_fits(base, length) \
+    uacpi_range_fits(base, length, (uacpi_phys_addr)-1)
 
 #define UACPI_PTR_TO_VIRT_ADDR(ptr)   ((uacpi_virt_addr)(ptr))
 #define UACPI_VIRT_ADDR_TO_PTR(vaddr) ((void*)(vaddr))
