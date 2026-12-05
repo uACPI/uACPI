@@ -2537,6 +2537,27 @@ TEST_CASE_REENCODED(
     }
 )
 
+TEST_CASE_AML(
+    I2CLegacyVirtualRegister,
+    {
+        0x8E, 0x0F, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x5A, 0x01, 0x06, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    I2CLegacyVirtualRegister,
+    {
+        0x8E, 0x0F, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x5A, 0x01, 0x06, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
 struct reencode_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2560,6 +2581,7 @@ static const struct reencode_test_case reencode_test_cases[] = {
     REENCODE_TEST_CASE(PinGroupFunctionPaddedLabel),
     REENCODE_TEST_CASE(GpioIntTrailingBytesAfterVendorData),
     REENCODE_TEST_CASE(ClockInputSourceOfOddLength),
+    REENCODE_TEST_CASE(I2CLegacyVirtualRegister),
 };
 
 static void run_reencode_resource_tests(void)
