@@ -1114,7 +1114,9 @@ uacpi_status uacpi_map_gas_noalloc(
     mapping_size /= 8;
 
     if (gas->address_space_id == UACPI_ADDRESS_SPACE_SYSTEM_MEMORY) {
-        out_mapped->mapping = uacpi_kernel_map(gas->address, mapping_size);
+        out_mapped->mapping = uacpi_system_memory_map(
+            gas->address, mapping_size
+        );
         if (uacpi_unlikely(out_mapped->mapping == UACPI_MAP_FAILED))
             return UACPI_STATUS_MAPPING_FAILED;
 
@@ -1122,7 +1124,7 @@ uacpi_status uacpi_map_gas_noalloc(
         out_mapped->write = uacpi_system_memory_write;
         out_mapped->unmap = uacpi_kernel_unmap;
     } else { // IO, validated by gas_validate above
-        ret = uacpi_kernel_io_map(
+        ret = uacpi_system_io_map(
             gas->address, mapping_size, &out_mapped->mapping
         );
         if (uacpi_unlikely_error(ret))
@@ -1245,6 +1247,14 @@ void uacpi_builtin_mmio_write64(void *ptr, uacpi_u64 data)
 }
 #endif
 
+void *uacpi_system_memory_map(uacpi_u64 address, uacpi_u64 length)
+{
+    if (uacpi_unlikely(!uacpi_phys_range_fits(address, length)))
+        return UACPI_MAP_FAILED;
+
+    return uacpi_kernel_map((uacpi_phys_addr)address, length);
+}
+
 uacpi_status uacpi_system_memory_read(
     void *ptr, uacpi_size offset, uacpi_u8 width, uacpi_u64 *out
 )
@@ -1303,6 +1313,16 @@ union integer_data {
     uacpi_u32 dword;
     uacpi_u64 qword;
 };
+
+uacpi_status uacpi_system_io_map(
+    uacpi_u64 base, uacpi_u64 length, uacpi_handle *out_handle
+)
+{
+    if (uacpi_unlikely(!uacpi_io_range_fits(base, length)))
+        return UACPI_STATUS_MAPPING_FAILED;
+
+    return uacpi_kernel_io_map((uacpi_io_addr)base, length, out_handle);
+}
 
 uacpi_status uacpi_system_io_read(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 *out
