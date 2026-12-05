@@ -8,6 +8,7 @@
 
 typedef struct uacpi_mapped_gas {
     uacpi_handle mapping;
+    uacpi_u8 mapping_size;
     uacpi_u8 access_bit_width;
     uacpi_u8 total_bit_width;
     uacpi_u8 bit_offset;
