@@ -2748,6 +2748,20 @@ static void run_invalid_native_resource_tests(void)
     resource->i2c_connection.common.type = ACPI_SERIAL_TYPE_I2C;
     resource->i2c_connection.common.vendor_data_length = 1;
     expect_native_rejected("I2CWithoutVendorData", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_IRQ;
+    resource->length = sizeof(*resource);
+    resource->irq.num_irqs = 1;
+    resource->irq.irqs[0] = 16;
+    expect_native_rejected("IrqOutOfRange", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_DMA;
+    resource->length = sizeof(*resource);
+    resource->dma.num_channels = 1;
+    resource->dma.channels[0] = 8;
+    expect_native_rejected("DmaChannelOutOfRange", resource);
     free(resource);
 }
 
