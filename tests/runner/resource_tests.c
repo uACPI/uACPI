@@ -2880,6 +2880,37 @@ static void run_encode_resource_tests(void)
     }
 }
 
+void test_large_vendor_resource(void)
+{
+    uint8_t aml[305] = { 0x84, 0x2C, 0x01, 0x01 };
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource_vendor_typed *vendor;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 4; i < 303; i++)
+        aml[i] = (uint8_t)i;
+    aml[303] = 0x79;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = sizeof(aml);
+
+    ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+    ensure_ok_status(ret);
+
+    vendor = &resources->entries->vendor_typed;
+    if (vendor->length != 300)
+        error("bad vendor data length %u\n", vendor->length);
+    if (vendor->sub_type != 0x01)
+        error("bad sub type 0x%02X\n", vendor->sub_type);
+    if (memcmp(vendor->uuid, &aml[4], sizeof(vendor->uuid)) != 0)
+        error("bad UUID\n");
+
+    ensure_encodes_to(resources, aml, sizeof(aml));
+    uacpi_free_resources(resources);
+}
+
 void test_i2c_large_vendor_data(void)
 {
     uint8_t aml[278] = {
