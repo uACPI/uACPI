@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <uacpi/internal/resources.h> // This is private API, but we have to use it for tests here.
 #include <uacpi/resources.h>
 
@@ -2366,6 +2367,30 @@ static const struct test_case test_cases[] = {
     TEST_CASE_PTRS(CSI2Bus),
 };
 
+static void ensure_encodes_to(
+    uacpi_resources *resources, const uint8_t *expected, size_t num_expected
+)
+{
+    uacpi_object *resource_template;
+    uacpi_status ret;
+
+    ret = uacpi_native_resources_to_aml(resources, &resource_template);
+    ensure_ok_status(ret);
+
+    if (resource_template->buffer->size != num_expected) {
+        error(
+            "unexpected AML length %zu (expected %zu)\n",
+            resource_template->buffer->size, num_expected
+        );
+    }
+
+    if (memcmp(resource_template->buffer->byte_data, expected,
+               num_expected) != 0)
+        error("AML doesn't match\n");
+
+    uacpi_object_unref(resource_template);
+}
+
 TEST_CASE_AML(
     GpioIntBadVendorDataOffset,
     {
@@ -2397,6 +2422,27 @@ TEST_CASE_AML(
     }
 )
 
+TEST_CASE_AML(
+    I2CTypeDataTooLong,
+    {
+        0x8E, 0x0F, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    UARTTypeDataTooLong,
+    {
+        0x8E, 0x09, 0x00, 0x02, 0x00, 0x03, 0x00, 0x00,
+        0x00, 0x01, 0x0A, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
 struct malformed_resource_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2414,6 +2460,8 @@ static const struct malformed_resource_test_case malformed_resource_tests[] = {
     MALFORMED_RESOURCE_TEST_CASE(GpioIntBadVendorDataOffset),
     MALFORMED_RESOURCE_TEST_CASE(ExtendedIrqTooManyInterrupts),
     MALFORMED_RESOURCE_TEST_CASE(ExtendedIrqWithoutInterrupts),
+    MALFORMED_RESOURCE_TEST_CASE(I2CTypeDataTooLong),
+    MALFORMED_RESOURCE_TEST_CASE(UARTTypeDataTooLong),
 };
 
 static void run_malformed_resource_tests(void)
@@ -2495,6 +2543,42 @@ static void run_malformed_native_tests(void)
         free(resource);
         puts("OK");
     }
+}
+
+void test_i2c_large_vendor_data(void)
+{
+    uint8_t aml[278] = {
+        0x8E, 0x11, 0x01, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x06, 0x01, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00,
+    };
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource_i2c_connection *i2c;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 0; i < 256; i++)
+        aml[18 + i] = (uint8_t)i;
+    aml[274] = 'A';
+    aml[276] = 0x79;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = sizeof(aml);
+
+    ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+    ensure_ok_status(ret);
+
+    i2c = &resources->entries->i2c_connection;
+    if (i2c->common.vendor_data_length != 256)
+        error("bad vendor data length %u\n", i2c->common.vendor_data_length);
+    if (memcmp(i2c->common.vendor_data, &aml[18], 256) != 0)
+        error("bad vendor data\n");
+    if (i2c->common.source.length != 2)
+        error("bad resource source length %u\n", i2c->common.source.length);
+
+    ensure_encodes_to(resources, aml, sizeof(aml));
+    uacpi_free_resources(resources);
 }
 
 static bool have_offset(const struct test_case *test, size_t offset)
