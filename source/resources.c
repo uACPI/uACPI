@@ -695,10 +695,10 @@ convert_generic_register[] = {
            NATIVE_F(addr_type, common.attribute.io.range_type), IMM(0)),       \
         OP(BIT_FIELD_1,                                                        \
            AML_F(addr_type, common.type_flags),                                \
-           NATIVE_F(addr_type, common.attribute.io.translation_type), IMM(4)), \
+           NATIVE_F(addr_type, common.attribute.io.translation), IMM(4)),      \
         OP(BIT_FIELD_1,                                                        \
            AML_F(addr_type, common.type_flags),                                \
-           NATIVE_F(addr_type, common.attribute.io.translation), IMM(5)),      \
+           NATIVE_F(addr_type, common.attribute.io.translation_type), IMM(5)), \
         END(),                                                                 \
     /* Memory type that we don't know, just copy the byte */                   \
     OP(FIELD_8, AML_F(addr_type, common.type_flags),                           \
