@@ -580,7 +580,7 @@ uacpi_status uacpi_reboot(void)
          * For SystemIO we don't do any checking, and we ignore bit width
          * because that's what NT does.
          */
-        ret = uacpi_kernel_io_map(reset_reg->address, 1, &io_handle);
+        ret = uacpi_system_io_map(reset_reg->address, 1, &io_handle);
         if (uacpi_unlikely_error(ret))
             return ret;
 

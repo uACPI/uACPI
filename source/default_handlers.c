@@ -519,7 +519,7 @@ static uacpi_status handle_pci_region(uacpi_region_op op, uacpi_handle op_data)
 #endif // !UACPI_DISABLE_PCI
 
 struct memory_region_ctx {
-    uacpi_phys_addr phys;
+    uacpi_u64 phys;
     uacpi_u8 *virt;
     uacpi_size size;
 };
@@ -537,7 +537,7 @@ static uacpi_status memory_region_attach(uacpi_region_attach_data *data)
 
     // FIXME: this really shouldn't try to map everything at once
     ctx->phys = data->generic_info.base;
-    ctx->virt = uacpi_kernel_map(ctx->phys, ctx->size);
+    ctx->virt = uacpi_system_memory_map(ctx->phys, data->generic_info.length);
 
     if (uacpi_unlikely(ctx->virt == UACPI_MAP_FAILED)) {
         ret = UACPI_STATUS_MAPPING_FAILED;
@@ -561,7 +561,7 @@ static uacpi_status memory_region_detach(uacpi_region_detach_data *data)
 }
 
 struct io_region_ctx {
-    uacpi_io_addr base;
+    uacpi_u64 base;
     uacpi_handle handle;
 };
 
@@ -577,7 +577,7 @@ static uacpi_status io_region_attach(uacpi_region_attach_data *data)
 
     ctx->base = info->base;
 
-    ret = uacpi_kernel_io_map(ctx->base, info->length, &ctx->handle);
+    ret = uacpi_system_io_map(ctx->base, info->length, &ctx->handle);
     if (uacpi_unlikely_error(ret)) {
         uacpi_trace_region_error(
             data->region_node, "unable to map an IO", ret
