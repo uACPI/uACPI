@@ -1422,6 +1422,21 @@ static uacpi_status validate_aml_serial_type(uacpi_u8 type)
     return UACPI_STATUS_OK;
 }
 
+static uacpi_status validate_aml_resource(
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data
+)
+{
+    struct acpi_resource_serial *serial;
+
+    switch (spec->type) {
+    case UACPI_AML_RESOURCE_SERIAL_CONNECTION:
+        serial = (struct acpi_resource_serial*)data;
+        return validate_aml_serial_type(serial->type);
+    default:
+        return UACPI_STATUS_OK;
+    }
+}
+
 uacpi_status uacpi_for_each_aml_resource(
     uacpi_data_view buffer, uacpi_aml_resource_iteration_callback cb, void *user
 )
@@ -1465,15 +1480,9 @@ uacpi_status uacpi_for_each_aml_resource(
             return UACPI_STATUS_INTERNAL_ERROR;
         }
 
-        if (spec->type == UACPI_AML_RESOURCE_SERIAL_CONNECTION) {
-            struct acpi_resource_serial *serial;
-
-            serial = (struct acpi_resource_serial*)data;
-
-            ret = validate_aml_serial_type(serial->type);
-            if (uacpi_unlikely_error(ret))
-                return ret;
-        }
+        ret = validate_aml_resource(spec, data);
+        if (uacpi_unlikely_error(ret))
+            return ret;
 
         decision = cb(user, data, resource_size, spec);
         switch (decision) {
