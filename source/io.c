@@ -1251,6 +1251,8 @@ void *uacpi_system_memory_map(uacpi_u64 address, uacpi_u64 length)
 {
     if (uacpi_unlikely(!uacpi_phys_range_fits(address, length)))
         return UACPI_MAP_FAILED;
+    if (uacpi_unlikely(!uacpi_fits_size(length)))
+        return UACPI_MAP_FAILED;
 
     return uacpi_kernel_map((uacpi_phys_addr)address, length);
 }
@@ -1319,6 +1321,8 @@ uacpi_status uacpi_system_io_map(
 )
 {
     if (uacpi_unlikely(!uacpi_io_range_fits(base, length)))
+        return UACPI_STATUS_MAPPING_FAILED;
+    if (uacpi_unlikely(!uacpi_fits_size(length)))
         return UACPI_STATUS_MAPPING_FAILED;
 
     return uacpi_kernel_io_map((uacpi_io_addr)base, length, out_handle);
