@@ -497,12 +497,28 @@ static uacpi_size extra_size_for_serial_connection(
     return extra_bytes;
 }
 
+static uacpi_status validate_aml_serial_type(uacpi_u8 type)
+{
+    if (uacpi_unlikely(type < ACPI_SERIAL_TYPE_I2C ||
+                       type > ACPI_SERIAL_TYPE_CSI2)) {
+        uacpi_error("invalid/unsupported serial connection type %d", type);
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
 static uacpi_size aml_size_for_serial_connection(
     const struct uacpi_resource_spec *spec, uacpi_resource *resource
 )
 {
     uacpi_size size;
     uacpi_resource_serial_bus_common *serial_bus = &resource->serial_bus_common;
+    uacpi_status ret;
+
+    ret = validate_aml_serial_type(serial_bus->type);
+    if (uacpi_unlikely_error(ret))
+        return 0;
 
     size = aml_size_with_header(spec);
     size += aml_serial_resource_to_extra_aml_size[serial_bus->type];
@@ -1351,17 +1367,6 @@ static uacpi_status get_aml_resource_size(
         return UACPI_STATUS_AML_INVALID_RESOURCE;
 
     *out_size = size;
-    return UACPI_STATUS_OK;
-}
-
-static uacpi_status validate_aml_serial_type(uacpi_u8 type)
-{
-    if (uacpi_unlikely(type < ACPI_SERIAL_TYPE_I2C ||
-                       type > ACPI_SERIAL_TYPE_CSI2)) {
-        uacpi_error("invalid/unsupported serial connection type %d", type);
-        return UACPI_STATUS_AML_INVALID_RESOURCE;
-    }
-
     return UACPI_STATUS_OK;
 }
 
@@ -2463,10 +2468,6 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             uacpi_u16 type_data_length;
 
             *dst = serial_type;
-
-            ctx->st = validate_aml_serial_type(serial_type);
-            if (uacpi_unlikely_error(ctx->st))
-                return UACPI_ITERATION_DECISION_BREAK;
 
             if (uacpi_unlikely(resource->type !=
                                aml_serial_to_native_type(serial_type))) {
