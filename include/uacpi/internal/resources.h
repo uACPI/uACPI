@@ -206,10 +206,10 @@ enum uacpi_resource_convert_opcode {
 
     /*
      * AML -> native:
-     * Load vendor data with offset stored at 'aml_offset'. The length is
-     * calculated as aml_size - aml_offset and is written to 'native_offset'.
-     * The data is written to offset - aml_size with the pointer written back
-     * to the offset at 'arg2'.
+     * Load vendor data with offset stored at 'aml_offset', and length stored
+     * right after it. The length is written to 'native_offset'. The data is
+     * written to offset - aml_size with the pointer written back to the offset
+     * at 'arg2'.
      *
      * native -> AML:
      * Read vendor data from the pointer at offset 'arg2' and size at

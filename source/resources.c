@@ -1886,12 +1886,17 @@ static uacpi_iteration_decision do_aml_resource_to_native(
         }
 
         case UACPI_RESOURCE_CONVERT_OPCODE_VENDOR_DATA: {
-            uacpi_size length;
-            uacpi_u16 data_offset, offset_from_end;
+            uacpi_u16 data_offset, offset_from_end, length;
             void *native_dst, *vendor_data;
 
             uacpi_memcpy(&data_offset, src, sizeof(data_offset));
             CHECK_AML_OFFSET(data_offset, "vendor data");
+
+            // The vendor data length always follows its offset
+            uacpi_memcpy(&length, src + sizeof(data_offset), sizeof(length));
+            CHECK_AML_OOB(
+                (uacpi_u32)data_offset + length, "end of ", "vendor data"
+            );
 
             vendor_data = data + data_offset;
 
@@ -1901,7 +1906,6 @@ static uacpi_iteration_decision do_aml_resource_to_native(
              */
             data_offset -= header_size;
 
-            length = aml_size - data_offset;
             if (length == 0)
                 break;
 
