@@ -2756,6 +2756,14 @@ static void run_invalid_native_resource_tests(void)
     expect_native_rejected("SerialBadType", resource);
 
     memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->gpio_connection.pin_table_length = 0x8000;
+    resource->gpio_connection.pin_table = do_calloc(0x8000, sizeof(uacpi_u16));
+    expect_native_rejected("GpioTooLarge", resource);
+    free(resource->gpio_connection.pin_table);
+
+    memset(resource, 0, sizeof(*resource));
     resource->type = UACPI_RESOURCE_TYPE_IRQ;
     resource->length = sizeof(*resource);
     resource->irq.num_irqs = 1;
