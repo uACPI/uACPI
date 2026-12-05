@@ -1540,7 +1540,7 @@ UACPI_PACKED(struct acpi_resource_pin_group {
     uacpi_u8 revision_id;
     uacpi_u16 flags;
     uacpi_u16 pin_table_offset;
-    uacpi_u16 source_lable_offset;
+    uacpi_u16 source_label_offset;
     uacpi_u16 vendor_data_offset;
     uacpi_u16 vendor_data_length;
 })
@@ -1553,7 +1553,7 @@ UACPI_PACKED(struct acpi_resource_pin_group_function {
     uacpi_u16 function;
     uacpi_u8 source_index;
     uacpi_u16 source_offset;
-    uacpi_u16 source_lable_offset;
+    uacpi_u16 source_label_offset;
     uacpi_u16 vendor_data_offset;
     uacpi_u16 vendor_data_length;
 })
@@ -1567,7 +1567,7 @@ UACPI_PACKED(struct acpi_resource_pin_group_configuration {
     uacpi_u32 value;
     uacpi_u8 source_index;
     uacpi_u16 source_offset;
-    uacpi_u16 source_lable_offset;
+    uacpi_u16 source_label_offset;
     uacpi_u16 vendor_data_offset;
     uacpi_u16 vendor_data_length;
 })
