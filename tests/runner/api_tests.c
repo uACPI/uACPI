@@ -2034,3 +2034,35 @@ void test_namespace_node_user_data(void)
     );
 }
 #endif
+
+#ifdef UACPI_PHYS_ADDR_IS_32BITS
+void test_mappings_above_4gib(void)
+{
+    struct acpi_gas gas = { 0 };
+    uacpi_u64 value;
+    uacpi_status st;
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RMHI", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RIHI", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\LDHI", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_MEMORY;
+    gas.register_bit_width = 8;
+    gas.access_size = 1;
+    gas.address = (1ull << 32) | 0x10000;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    gas.address = (1ull << 32) | 0x900;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+}
+#endif
