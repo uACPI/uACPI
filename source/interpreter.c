@@ -1362,6 +1362,7 @@ static uacpi_status prepare_table_load(
 )
 {
     struct acpi_dsdt *dsdt = ptr;
+    struct acpi_sdt_hdr printable_hdr;
     uacpi_log_level log_level = UACPI_LOG_TRACE;
     const uacpi_char *log_prefix = "load of";
 
@@ -1374,9 +1375,10 @@ static uacpi_status prepare_table_load(
         log_level = UACPI_LOG_INFO;
     }
 
+    uacpi_make_printable_table_header(&dsdt->hdr, &printable_hdr);
     uacpi_log_lvl(
         log_level, "%s "UACPI_PRI_TBL_HDR,
-        log_prefix, UACPI_FMT_TBL_HDR(&dsdt->hdr)
+        log_prefix, UACPI_FMT_TBL_HDR(&printable_hdr)
     );
 
     in_method->code = dsdt->definition_block;

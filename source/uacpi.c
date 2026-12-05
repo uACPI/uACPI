@@ -399,10 +399,13 @@ static void trace_table_load_failure(
     struct acpi_sdt_hdr *tbl, uacpi_log_level lvl, uacpi_status ret
 )
 {
+    struct acpi_sdt_hdr printable_hdr;
+
+    uacpi_make_printable_table_header(tbl, &printable_hdr);
     uacpi_log_lvl(
         lvl,
         "failed to load "UACPI_PRI_TBL_HDR": %s",
-        UACPI_FMT_TBL_HDR(tbl), uacpi_status_to_string(ret)
+        UACPI_FMT_TBL_HDR(&printable_hdr), uacpi_status_to_string(ret)
     );
 }
 

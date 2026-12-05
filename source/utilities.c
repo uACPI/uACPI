@@ -171,6 +171,14 @@ static uacpi_bool is_char(uacpi_char c, enum char_type type)
     return (ascii_map[(uacpi_u8)c] & type) == type;
 }
 
+uacpi_bool uacpi_is_printable_char(uacpi_char c)
+{
+    if (is_char(c, CHAR_TYPE_CONTROL))
+        return UACPI_FALSE;
+
+    return ascii_map[(uacpi_u8)c] != 0;
+}
+
 static uacpi_char to_lower(uacpi_char c)
 {
     if (is_char(c, CHAR_TYPE_UPPER))

@@ -39,6 +39,7 @@ uacpi_status uacpi_string_to_integer(
 );
 
 uacpi_bool uacpi_is_valid_nameseg(uacpi_u8 *nameseg);
+uacpi_bool uacpi_is_printable_char(uacpi_char c);
 
 void uacpi_free_dynamic_string(const uacpi_char *str);
 
