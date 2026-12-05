@@ -636,12 +636,14 @@ static const struct uacpi_resource_convert_instruction convert_fixed_dma[] = {
 
 static const struct uacpi_resource_convert_instruction convert_vendor_type0[] = {
     OP(LOAD_AML_SIZE_16, NATIVE_F(vendor, length)),
+    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(1)),
     OP(FIELD_8, AML_F(vendor_defined_type0, byte_data), NATIVE_F(vendor, data)),
     END(),
 };
 
 static const struct uacpi_resource_convert_instruction convert_vendor_type1[] = {
     OP(LOAD_AML_SIZE_16, NATIVE_F(vendor, length)),
+    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(1)),
     OP(FIELD_8, AML_F(vendor_defined_type1, byte_data), NATIVE_F(vendor, data)),
     END(),
 };
