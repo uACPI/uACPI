@@ -2576,6 +2576,19 @@ static void res_init_ExtendedIrqWithoutInterrupts(uacpi_resource *resource)
     resource->type = UACPI_RESOURCE_TYPE_EXTENDED_IRQ;
 }
 
+static void res_init_GpioWithoutPinTable(uacpi_resource *resource)
+{
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->gpio_connection.pin_table_length = 1;
+}
+
+static void res_init_I2CWithoutVendorData(uacpi_resource *resource)
+{
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->i2c_connection.common.type = ACPI_SERIAL_TYPE_I2C;
+    resource->i2c_connection.common.vendor_data_length = 1;
+}
+
 struct malformed_native_test_case {
     const char *name;
     void (*init)(uacpi_resource *resource);
@@ -2589,6 +2602,8 @@ struct malformed_native_test_case {
 
 static const struct malformed_native_test_case malformed_native_tests[] = {
     MALFORMED_NATIVE_TEST_CASE(ExtendedIrqWithoutInterrupts),
+    MALFORMED_NATIVE_TEST_CASE(GpioWithoutPinTable),
+    MALFORMED_NATIVE_TEST_CASE(I2CWithoutVendorData),
 };
 
 static void run_malformed_native_tests(void)
@@ -2615,6 +2630,102 @@ static void run_malformed_native_tests(void)
         if (ret != UACPI_STATUS_INVALID_ARGUMENT)
             error("to_aml returned %s\n", uacpi_status_to_string(ret));
 
+        free(resource);
+        puts("OK");
+    }
+}
+
+TEST_CASE_AML(
+    GpioIoFromPointers,
+    {
+        0x8C, 0x1A, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x1B, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x05,
+        0x00, 0x06, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    }
+)
+static void res_init_GpioIoFromPointers(uacpi_resource *resource)
+{
+    static uacpi_u16 pins[] = { 5, 6 };
+    static uacpi_u8 vendor_data[] = { 0xAB, 0xCD };
+    uacpi_resource_gpio_connection *gpio = &resource->gpio_connection;
+
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    gpio->revision_id = 1;
+    gpio->type = UACPI_GPIO_CONNECTION_IO;
+    gpio->pin_table_length = UACPI_ARRAY_SIZE(pins);
+    gpio->pin_table = pins;
+    gpio->vendor_data_length = sizeof(vendor_data);
+    gpio->vendor_data = vendor_data;
+}
+
+TEST_CASE_AML(
+    I2CFromPointers,
+    {
+        0x8E, 0x11, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    }
+)
+static void res_init_I2CFromPointers(uacpi_resource *resource)
+{
+    static uacpi_u8 vendor_data[] = { 0xAB, 0xCD };
+    uacpi_resource_i2c_connection *i2c = &resource->i2c_connection;
+
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    i2c->common.revision_id = 2;
+    i2c->common.type = ACPI_SERIAL_TYPE_I2C;
+    i2c->common.type_revision_id = 1;
+    i2c->common.type_data_length = 8;
+    i2c->common.vendor_data_length = sizeof(vendor_data);
+    i2c->common.vendor_data = vendor_data;
+    i2c->slave_address = 0x50;
+    i2c->connection_speed = 100000;
+}
+
+struct encode_test_case {
+    const char *name;
+    void (*init)(uacpi_resource *resource);
+    uint8_t *aml_bytes;
+    size_t num_aml_bytes;
+};
+
+#define ENCODE_TEST_CASE(name)            \
+    {                                     \
+        #name,                            \
+        res_init_##name,                  \
+        res_aml_##name,                   \
+        UACPI_ARRAY_SIZE(res_aml_##name), \
+    }
+
+static const struct encode_test_case encode_test_cases[] = {
+    ENCODE_TEST_CASE(GpioIoFromPointers),
+    ENCODE_TEST_CASE(I2CFromPointers),
+};
+
+static void run_encode_resource_tests(void)
+{
+    const struct encode_test_case *test;
+    uacpi_resources resources;
+    uacpi_resource *resource;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(encode_test_cases); i++) {
+        test = &encode_test_cases[i];
+        printf("Running encode resource test '%s'...", test->name);
+
+        resource = do_calloc(1, sizeof(*resource));
+        resource->length = sizeof(*resource);
+        test->init(resource);
+
+        resources.length = resource->length;
+        resources.entries = resource;
+
+        ensure_encodes_to(&resources, test->aml_bytes, test->num_aml_bytes);
         free(resource);
         puts("OK");
     }
@@ -2675,6 +2786,7 @@ void run_resource_tests(void)
     run_malformed_resource_tests();
     run_malformed_native_tests();
     run_reencode_resource_tests();
+    run_encode_resource_tests();
 
     if (sizeof(void*) == 4) {
         /*
