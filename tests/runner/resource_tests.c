@@ -2750,6 +2750,12 @@ static void run_invalid_native_resource_tests(void)
     expect_native_rejected("I2CWithoutVendorData", resource);
 
     memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->i2c_connection.common.type = 0xFF;
+    expect_native_rejected("SerialBadType", resource);
+
+    memset(resource, 0, sizeof(*resource));
     resource->type = UACPI_RESOURCE_TYPE_IRQ;
     resource->length = sizeof(*resource);
     resource->irq.num_irqs = 1;
