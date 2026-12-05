@@ -3710,6 +3710,22 @@ static uacpi_bool handle_logical_less_or_greater(
     return lhs->integer > rhs->integer;
 }
 
+static uacpi_bool object_is_string_or_buffer(uacpi_object *obj)
+{
+    return obj->type == UACPI_OBJECT_STRING ||
+           obj->type == UACPI_OBJECT_BUFFER;
+}
+
+static uacpi_u64 logical_true(uacpi_object *lhs, uacpi_object *rhs)
+{
+    if (object_is_string_or_buffer(lhs))
+        return 0xFFFFFFFF;
+    if (object_is_string_or_buffer(rhs))
+        return 0xFFFFFFFF;
+
+    return ones();
+}
+
 static uacpi_status handle_binary_logic(struct execution_context *ctx)
 {
     struct op_context *op_ctx = ctx->cur_op_ctx;
@@ -3755,7 +3771,7 @@ static uacpi_status handle_binary_logic(struct execution_context *ctx)
     }
     }
 
-    dst->integer = res ? ones() : 0;
+    dst->integer = res ? logical_true(lhs, rhs) : 0;
     return UACPI_STATUS_OK;
 }
 
