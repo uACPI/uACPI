@@ -3,6 +3,7 @@
 void run_resource_tests(void);
 void test_i2c_large_vendor_data(void);
 void test_large_vendor_resource(void);
+void test_empty_vendor_resource(void);
 void test_object_api(void);
 void test_address_spaces(void);
 void test_global_lock(void);

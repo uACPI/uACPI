@@ -2936,6 +2936,32 @@ static void run_encode_resource_tests(void)
     }
 }
 
+void test_empty_vendor_resource(void)
+{
+    uacpi_data_view aml_buffer;
+    uacpi_resource *resource;
+    uacpi_status ret;
+    uint8_t *aml;
+
+    // Exactly the size of the descriptor, so that reading past it is caught
+    aml = do_malloc(3);
+    aml[0] = 0x84;
+    aml[1] = 0x00;
+    aml[2] = 0x00;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = 3;
+
+    ret = uacpi_get_resource_from_buffer(aml_buffer, &resource);
+    ensure_ok_status(ret);
+
+    if (resource->vendor.length != 0)
+        error("bad vendor data length %u\n", resource->vendor.length);
+
+    uacpi_free_resource(resource);
+    free(aml);
+}
+
 void test_large_vendor_resource(void)
 {
     uint8_t aml[305] = { 0x84, 0x2C, 0x01, 0x01 };
