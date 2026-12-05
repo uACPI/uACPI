@@ -2491,6 +2491,29 @@ TEST_CASE_REENCODED(
     }
 )
 
+TEST_CASE_AML(
+    GpioIntTrailingBytesAfterVendorData,
+    {
+        0x8C, 0x1C, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x11, 0x22, 0x33, 0x44,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    GpioIntTrailingBytesAfterVendorData,
+    {
+        0x8C, 0x1A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x11, 0x22,
+
+        AML_END_TAG,
+    }
+)
+
 struct reencode_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2512,6 +2535,7 @@ static const struct reencode_test_case reencode_test_cases[] = {
     REENCODE_TEST_CASE(GpioIntSourceWithTrailingBytes),
     REENCODE_TEST_CASE(GpioIntPaddedPinTable),
     REENCODE_TEST_CASE(PinGroupFunctionPaddedLabel),
+    REENCODE_TEST_CASE(GpioIntTrailingBytesAfterVendorData),
 };
 
 static void run_reencode_resource_tests(void)
@@ -2566,6 +2590,18 @@ TEST_CASE_AML(
     }
 )
 
+TEST_CASE_AML(
+    GpioIntVendorDataTooLong,
+    {
+        0x8C, 0x1A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x10, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x11, 0x22,
+
+        AML_END_TAG,
+    }
+)
+
 struct invalid_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2586,6 +2622,7 @@ static const struct invalid_test_case invalid_test_cases[] = {
     INVALID_TEST_CASE(I2CTypeDataTooLong),
     INVALID_TEST_CASE(UARTTypeDataTooLong),
     INVALID_TEST_CASE(GpioIntPinTableAfterSource),
+    INVALID_TEST_CASE(GpioIntVendorDataTooLong),
 };
 
 static void run_invalid_resource_tests(void)
