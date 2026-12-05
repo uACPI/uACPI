@@ -346,11 +346,15 @@ def barebones_test_runner_binary() -> str:
     return platform_name_for_binary("barebones-test-runner")
 
 
-def build_test_runner(bitness: int, watcom: bool) -> Tuple[str, str]:
+def build_test_runner(
+    bitness: int, watcom: bool, phys_addr_is_32bits: bool
+) -> Tuple[str, str]:
     build_dir = f"build-{platform.system().lower()}-{bitness}bits"
 
     if watcom:
         build_dir = f"{build_dir}-watcom"
+    if phys_addr_is_32bits:
+        build_dir = f"{build_dir}-32bit-phys"
 
     runner_build_dir = test_relpath("runner", build_dir)
     runner_exe = os.path.join(runner_build_dir, test_runner_binary())
@@ -384,6 +388,9 @@ def build_test_runner(bitness: int, watcom: bool) -> Tuple[str, str]:
                 "-DCMAKE_CXX_FLAGS=-m32",
                 "-DCMAKE_C_FLAGS=-m32"
             ])
+
+    if phys_addr_is_32bits:
+        cmake_args.append("-DPHYS_ADDR_IS_32BITS=1")
 
     if not os.path.isdir(runner_build_dir):
         os.makedirs(runner_build_dir, exist_ok=True)
@@ -425,10 +432,15 @@ def main() -> int:
                         help="Number of test runners to run in parallel")
     parser.add_argument("--watcom", action="store_true",
                         help="Use OpenWatcom to build test runners")
+    parser.add_argument("--phys-addr-is-32bits", action="store_true",
+                        help="Build uACPI with UACPI_PHYS_ADDR_IS_32BITS, "
+                             "needs a 32-bit build")
     args = parser.parse_args()
 
     if args.watcom:
         args.bitness = 32
+    if args.phys_addr_is_32bits and args.bitness != 32:
+        parser.error("--phys-addr-is-32bits needs a 32-bit build")
 
     test_compiler = args.asl_compiler
     test_dir = args.test_dir
@@ -436,8 +448,9 @@ def main() -> int:
     bare_test_runner = args.barebones_test_runner
 
     if test_runner is None or (args.barebones and bare_test_runner is None):
-        bare_runner_default, runner_default = build_test_runner(args.bitness,
-                                                                args.watcom)
+        bare_runner_default, runner_default = build_test_runner(
+            args.bitness, args.watcom, args.phys_addr_is_32bits
+        )
 
         if bare_test_runner is None:
             bare_test_runner = bare_runner_default

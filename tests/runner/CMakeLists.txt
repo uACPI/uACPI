@@ -204,3 +204,20 @@ if (NAMESPACE_NODE_USER_DATA)
         -DUACPI_NAMESPACE_NODE_USER_DATA
     )
 endif ()
+
+if (NOT PHYS_ADDR_IS_32BITS)
+    set(PHYS_ADDR_IS_32BITS 0)
+endif ()
+
+if (PHYS_ADDR_IS_32BITS)
+    target_compile_definitions(
+        test-runner
+        PRIVATE
+        -DUACPI_PHYS_ADDR_IS_32BITS
+    )
+    target_compile_definitions(
+        barebones-test-runner
+        PRIVATE
+        -DUACPI_PHYS_ADDR_IS_32BITS
+    )
+endif ()
