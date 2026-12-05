@@ -1929,7 +1929,8 @@ static uacpi_iteration_decision do_aml_resource_to_native(
 
         case UACPI_RESOURCE_CONVERT_OPCODE_SERIAL_TYPE_SPECIFIC: {
             uacpi_resource_serial_bus_common *serial_bus_common;
-            uacpi_u8 serial_type, extra_size, type_length;
+            uacpi_u8 serial_type, extra_size;
+            uacpi_u16 type_length;
 
             serial_bus_common = &resource->serial_bus_common;
             serial_type = *src;
