@@ -995,6 +995,51 @@ void uacpi_object_detach_child(uacpi_object *parent)
         uacpi_object_unref(child);
 }
 
+static uacpi_bool do_object_is_exclusively_owned(
+    uacpi_object *obj, uacpi_u8 depth
+)
+{
+    uacpi_package *pkg;
+    uacpi_size i;
+
+    if (obj == UACPI_NULL)
+        return UACPI_FALSE;
+    if (uacpi_shareable_refcount(obj) != 1)
+        return UACPI_FALSE;
+
+    switch (obj->type) {
+    case UACPI_OBJECT_UNINITIALIZED:
+    case UACPI_OBJECT_INTEGER:
+        return UACPI_TRUE;
+    case UACPI_OBJECT_STRING:
+    case UACPI_OBJECT_BUFFER:
+        return uacpi_shareable_refcount(obj->buffer) == 1;
+    case UACPI_OBJECT_PACKAGE:
+        break;
+    default:
+        return UACPI_FALSE;
+    }
+
+    if (depth == 0)
+        return UACPI_FALSE;
+
+    pkg = obj->package;
+    if (uacpi_shareable_refcount(pkg) != 1)
+        return UACPI_FALSE;
+
+    for (i = 0; i < pkg->count; ++i) {
+        if (!do_object_is_exclusively_owned(pkg->objects[i], depth - 1))
+            return UACPI_FALSE;
+    }
+
+    return UACPI_TRUE;
+}
+
+uacpi_bool uacpi_object_is_exclusively_owned(uacpi_object *obj)
+{
+    return do_object_is_exclusively_owned(obj, 4);
+}
+
 uacpi_object_type uacpi_object_get_type(uacpi_object *obj)
 {
     return obj->type;

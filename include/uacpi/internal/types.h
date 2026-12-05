@@ -310,6 +310,8 @@ uacpi_status uacpi_object_assign(uacpi_object *dst, uacpi_object *src,
 void uacpi_object_attach_child(uacpi_object *parent, uacpi_object *child);
 void uacpi_object_detach_child(uacpi_object *parent);
 
+uacpi_bool uacpi_object_is_exclusively_owned(uacpi_object *obj);
+
 struct uacpi_object *uacpi_create_internal_reference(
     enum uacpi_reference_kind kind, uacpi_object *child
 );
