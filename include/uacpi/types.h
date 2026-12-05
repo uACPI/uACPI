@@ -441,7 +441,7 @@ typedef struct uacpi_region_rw_data {
     void *handler_context;
     void *region_context;
     union {
-        uacpi_phys_addr address;
+        uacpi_u64 address;
         uacpi_u64 offset;
     };
     uacpi_u64 value;
