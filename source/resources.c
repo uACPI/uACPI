@@ -173,6 +173,8 @@ static uacpi_size size_for_aml_irq(
             goto out_full;
         if (irq->sharing != UACPI_EXCLUSIVE)
             goto out_full;
+        if (irq->wake_capability != UACPI_NOT_WAKE_CAPABLE)
+            goto out_full;
 
         return size - 1;
     }
