@@ -416,6 +416,9 @@ uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node)
     switch (region->space) {
     case UACPI_ADDRESS_SPACE_PCC:
         if (region->length && region->internal_buffer == UACPI_NULL) {
+            if (uacpi_unlikely(!uacpi_fits_size(region->length)))
+                return UACPI_STATUS_OUT_OF_MEMORY;
+
             region->internal_buffer = uacpi_kernel_alloc_zeroed(region->length);
             if (uacpi_unlikely(region->internal_buffer == UACPI_NULL))
                 return UACPI_STATUS_OUT_OF_MEMORY;
