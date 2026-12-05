@@ -2419,6 +2419,94 @@ TEST_CASE_AML(
     }
 )
 
+#define TEST_CASE_REENCODED(name, ...) \
+    static uint8_t res_reencoded_##name[] = __VA_ARGS__;
+
+TEST_CASE_AML(
+    GpioIntSourceWithTrailingBytes,
+    {
+        0x8C, 0x23, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x22, 0x00, 0x04, 0x00, 0x01,
+        0x00, 0x5C, 0x47, 0x50, 0x4F, 0x00, 0x4A, 0x55,
+        0x4E, 0x4B, 0xDE, 0xAD, 0xBE, 0xEF,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    GpioIntSourceWithTrailingBytes,
+    {
+        0x8C, 0x1F, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1E, 0x00, 0x04, 0x00, 0x01,
+        0x00, 0x5C, 0x47, 0x50, 0x4F, 0x00, 0xDE, 0xAD,
+        0xBE, 0xEF,
+
+        AML_END_TAG,
+    }
+)
+
+struct reencode_test_case {
+    const char *name;
+    uint8_t *aml_bytes;
+    size_t num_aml_bytes;
+    uint8_t *reencoded_bytes;
+    size_t num_reencoded_bytes;
+};
+
+#define REENCODE_TEST_CASE(name)                    \
+    {                                               \
+        #name,                                      \
+        res_aml_##name,                             \
+        UACPI_ARRAY_SIZE(res_aml_##name),           \
+        res_reencoded_##name,                       \
+        UACPI_ARRAY_SIZE(res_reencoded_##name),     \
+    }
+
+static const struct reencode_test_case reencode_test_cases[] = {
+    REENCODE_TEST_CASE(GpioIntSourceWithTrailingBytes),
+};
+
+static void run_reencode_resource_tests(void)
+{
+    const struct reencode_test_case *test;
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(reencode_test_cases); i++) {
+        test = &reencode_test_cases[i];
+        printf("Running reencode resource test '%s'...", test->name);
+
+        aml_buffer.bytes = test->aml_bytes;
+        aml_buffer.length = test->num_aml_bytes;
+
+        ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+        ensure_ok_status(ret);
+
+        ret = uacpi_native_resources_to_aml(resources, &resource_template);
+        ensure_ok_status(ret);
+
+        if (resource_template->buffer->size != test->num_reencoded_bytes) {
+            error(
+                "unexpected AML length %zu (expected %zu)\n",
+                resource_template->buffer->size, test->num_reencoded_bytes
+            );
+        }
+
+        if (memcmp(resource_template->buffer->byte_data,
+                   test->reencoded_bytes, test->num_reencoded_bytes) != 0)
+            error("reencoded AML doesn't match\n");
+
+        uacpi_free_resources(resources);
+        uacpi_object_unref(resource_template);
+        puts("OK");
+    }
+}
+
 struct invalid_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2567,6 +2655,7 @@ void run_resource_tests(void)
 
     run_invalid_resource_tests();
     run_invalid_native_resource_tests();
+    run_reencode_resource_tests();
     test_i2c_large_vendor_data();
 
     if (sizeof(void*) == 4) {
