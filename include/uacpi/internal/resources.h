@@ -163,11 +163,13 @@ enum uacpi_resource_convert_opcode {
 
     /*
      * AML -> native:
-     * Load the resource source at offset = aml size + accumulator into the
-     * uacpi_resource_source struct at 'native_offset'. The string bytes are
-     * written to the offset at resource size + accumulator. The presence is
-     * detected by comparing the length of the resource to the offset,
-     * 'arg2' optionally specifies the offset to the upper bound of the string.
+     * Load the resource source into the uacpi_resource_source struct at
+     * 'native_offset'. It starts at the offset stored at 'aml_offset' if it's
+     * specified, or at aml size + accumulator otherwise. The string bytes are
+     * written to the offset at resource size + (start - aml size). The
+     * presence is detected by comparing the length of the resource to the
+     * offset, 'arg2' optionally specifies the offset to the upper bound of the
+     * string.
      *
      * native -> AML:
      * Load the resource source from the uacpi_resource_source struct at
@@ -180,9 +182,8 @@ enum uacpi_resource_convert_opcode {
 
     /*
      * AML -> native:
-     * Load the pin table with upper bound specified at 'aml_offset'.
-     * The table length is calculated by subtracting the upper bound from
-     * aml_size and is written into the accumulator.
+     * Load the upper bound of the pin table, stored at 'aml_offset', into the
+     * accumulator.
      *
      * native -> AML:
      * Load the pin table length from 'native_offset' and multiply by 2, store
@@ -192,9 +193,10 @@ enum uacpi_resource_convert_opcode {
 
     /*
      * AML -> native:
-     * Store the accumulator divided by 2 at 'native_offset'.
-     * The table is copied to the offset at resource size from offset at
-     * aml_size with the pointer written to the offset at 'arg2'.
+     * The pin table starts at the offset stored at 'aml_offset' and ends at the
+     * accumulator. Store its length divided by 2 at 'native_offset'. The table
+     * is copied to the offset at resource size with the pointer written to the
+     * offset at 'arg2'.
      *
      * native -> AML:
      * Read the pin table from the pointer at offset 'arg2', write aml_size to
