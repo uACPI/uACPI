@@ -895,7 +895,7 @@ static const struct uacpi_resource_convert_instruction convert_pin_group[] = {
     OP(BIT_FIELD_1, AML_F(pin_group, flags),
        NATIVE_F(pin_group, direction), IMM(0)),
     DECODE_RES_PIN_TBL_AND_VENDOR_DATA(
-        pin_group, LABEL, source_lable_offset, label
+        pin_group, LABEL, source_label_offset, label
     ),
     END(),
 };
@@ -904,10 +904,10 @@ static const struct uacpi_resource_convert_instruction convert_pin_group[] = {
     DECODE_SOURCE_INDEX(pin_group_##postfix),                           \
     OP(RESOURCE_SOURCE_NO_INDEX, NATIVE_F(pin_group_##postfix, source), \
        AML_F(pin_group_##postfix, source_offset),                       \
-       ARG2(AML_O(pin_group_##postfix, source_lable_offset))),          \
+       ARG2(AML_O(pin_group_##postfix, source_label_offset))),          \
     OP(LOAD_16_NATIVE, NATIVE_F(pin_group_##postfix, source.length)),   \
     OP(RESOURCE_LABEL, NATIVE_F(pin_group_##postfix, label),            \
-       AML_F(pin_group_##postfix, source_lable_offset),                 \
+       AML_F(pin_group_##postfix, source_label_offset),                 \
        ARG2(AML_O(pin_group_##postfix, vendor_data_offset))),           \
     OP(VENDOR_DATA, AML_F(pin_group_##postfix, vendor_data_offset),     \
        NATIVE_F(pin_group_##postfix, vendor_data_length),               \
