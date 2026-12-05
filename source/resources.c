@@ -2461,6 +2461,7 @@ static uacpi_iteration_decision do_native_resource_to_aml(
         case UACPI_RESOURCE_CONVERT_OPCODE_SERIAL_TYPE_SPECIFIC: {
             uacpi_u8 serial_type = *src;
             uacpi_u8 *vendor_data;
+            uacpi_u16 type_data_length;
 
             *dst = serial_type;
 
@@ -2484,6 +2485,16 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             ];
 
             accumulator = resource->serial_bus_common.vendor_data_length;
+
+            type_data_length = aml_serial_resource_to_extra_aml_size[
+                serial_type
+            ];
+            type_data_length += accumulator;
+            uacpi_memcpy(
+                dst_base + AML_O(serial, type_data_length),
+                &type_data_length, sizeof(type_data_length)
+            );
+
             if (accumulator == 0)
                 break;
 
