@@ -2586,6 +2586,107 @@ static void run_invalid_native_resource_tests(void)
     resource->type = UACPI_RESOURCE_TYPE_EXTENDED_IRQ;
     resource->length = sizeof(*resource);
     expect_native_rejected("ExtendedIrqWithoutInterrupts", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->gpio_connection.pin_table_length = 1;
+    expect_native_rejected("GpioWithoutPinTable", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->i2c_connection.common.type = ACPI_SERIAL_TYPE_I2C;
+    resource->i2c_connection.common.vendor_data_length = 1;
+    expect_native_rejected("I2CWithoutVendorData", resource);
+    free(resource);
+}
+
+static void expect_native_encodes(
+    const char *name, uacpi_resource *resource,
+    const uint8_t *expected, size_t num_expected
+)
+{
+    uacpi_resources resources;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+
+    printf("Running native resource test '%s'...", name);
+
+    resources.length = resource->length;
+    resources.entries = resource;
+
+    ret = uacpi_native_resources_to_aml(&resources, &resource_template);
+    ensure_ok_status(ret);
+
+    if (resource_template->buffer->size != num_expected) {
+        error(
+            "unexpected AML length %zu (expected %zu)\n",
+            resource_template->buffer->size, num_expected
+        );
+    }
+
+    if (memcmp(resource_template->buffer->byte_data, expected,
+               num_expected) != 0)
+        error("AML doesn't match\n");
+
+    uacpi_object_unref(resource_template);
+    puts("OK");
+}
+
+static void run_native_resource_tests(void)
+{
+    static uacpi_u16 pins[] = { 5, 6 };
+    static uacpi_u8 vendor_data[] = { 0xAB, 0xCD };
+    static const uint8_t gpio_aml[] = {
+        0x8C, 0x1A, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x1B, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x05,
+        0x00, 0x06, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    };
+    static const uint8_t i2c_aml[] = {
+        0x8E, 0x11, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    };
+    uacpi_resource *resource;
+    uacpi_resource_gpio_connection *gpio;
+    uacpi_resource_i2c_connection *i2c;
+
+    resource = do_calloc(1, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->length = sizeof(*resource);
+    gpio = &resource->gpio_connection;
+    gpio->revision_id = 1;
+    gpio->type = UACPI_GPIO_CONNECTION_IO;
+    gpio->pin_table_length = UACPI_ARRAY_SIZE(pins);
+    gpio->pin_table = pins;
+    gpio->vendor_data_length = sizeof(vendor_data);
+    gpio->vendor_data = vendor_data;
+    expect_native_encodes(
+        "GpioIoFromPointers", resource, gpio_aml, sizeof(gpio_aml)
+    );
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->length = sizeof(*resource);
+    i2c = &resource->i2c_connection;
+    i2c->common.revision_id = 2;
+    i2c->common.type = ACPI_SERIAL_TYPE_I2C;
+    i2c->common.type_revision_id = 1;
+    i2c->common.type_data_length = 8;
+    i2c->common.vendor_data_length = sizeof(vendor_data);
+    i2c->common.vendor_data = vendor_data;
+    i2c->slave_address = 0x50;
+    i2c->connection_speed = 100000;
+    expect_native_encodes(
+        "I2CFromPointers", resource, i2c_aml, sizeof(i2c_aml)
+    );
+
     free(resource);
 }
 
@@ -2656,6 +2757,7 @@ void run_resource_tests(void)
     run_invalid_resource_tests();
     run_invalid_native_resource_tests();
     run_reencode_resource_tests();
+    run_native_resource_tests();
     test_i2c_large_vendor_data();
 
     if (sizeof(void*) == 4) {
