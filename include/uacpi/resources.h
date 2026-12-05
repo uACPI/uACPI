@@ -413,6 +413,7 @@ typedef struct uacpi_resource_serial_bus_common {
 typedef struct uacpi_resource_i2c_connection {
     uacpi_resource_serial_bus_common common;
     uacpi_u8 addressing_mode;
+    uacpi_u8 legacy_virtual_register;
     uacpi_u16 slave_address;
     uacpi_u32 connection_speed;
 } uacpi_resource_i2c_connection;
