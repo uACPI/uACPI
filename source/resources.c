@@ -289,7 +289,7 @@ static uacpi_size size_for_aml_resource_source(
     return length;
 }
 
-static uacpi_size extra_size_for_native_address_or_clock_input(
+static uacpi_size extra_size_for_native_address(
     const struct uacpi_resource_spec *spec, void *data, uacpi_size size
 )
 {
@@ -1165,7 +1165,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_address32,
         uacpi_resource_address32,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_address,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_address32,
         .to_aml = convert_address32,
@@ -1176,7 +1176,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_address16,
         uacpi_resource_address16,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_address,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_address16,
         .to_aml = convert_address16,
@@ -1198,7 +1198,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_address64,
         uacpi_resource_address64,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_address,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_address64,
         .to_aml = convert_address64,
@@ -1295,7 +1295,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_clock_input,
         uacpi_resource_clock_input,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_clock_input,
         .to_aml = convert_clock_input,
