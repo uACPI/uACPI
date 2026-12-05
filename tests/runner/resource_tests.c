@@ -2853,6 +2853,22 @@ static void res_init_I2CFromPointers(uacpi_resource *resource)
 }
 
 TEST_CASE_AML(
+    I2CDerivedTypeDataLength,
+    {
+        0x8E, 0x11, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    }
+)
+static void res_init_I2CDerivedTypeDataLength(uacpi_resource *resource)
+{
+    res_init_I2CFromPointers(resource);
+    resource->i2c_connection.common.type_data_length = 0x55;
+}
+
+TEST_CASE_AML(
     IrqWakeCapable,
     {
         0x23, 0x20, 0x00, 0x21,
@@ -2908,6 +2924,7 @@ struct encode_test_case {
 static const struct encode_test_case encode_test_cases[] = {
     ENCODE_TEST_CASE(GpioIoFromPointers),
     ENCODE_TEST_CASE(I2CFromPointers),
+    ENCODE_TEST_CASE(I2CDerivedTypeDataLength),
     ENCODE_TEST_CASE(IrqWakeCapable),
     ENCODE_TEST_CASE(IrqUnencodablePolarity),
 };
