@@ -2569,6 +2569,13 @@ static uacpi_iteration_decision accumulate_aml_buffer_size(
         return UACPI_ITERATION_DECISION_BREAK;
     }
 
+    if (uacpi_unlikely(size_for_this > 0xFFFF)) {
+        uacpi_error("native resource is too large for AML: %zu bytes",
+                    size_for_this);
+        ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+        return UACPI_ITERATION_DECISION_BREAK;
+    }
+
     ctx->size += size_for_this;
     return UACPI_ITERATION_DECISION_CONTINUE;
 }
