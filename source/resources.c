@@ -596,7 +596,7 @@ convert_start_dependent_to_native[] = {
 
 static const struct uacpi_resource_convert_instruction
 convert_start_dependent_to_aml[] = {
-    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(1)),
+    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(2)),
         OP(BIT_FIELD_2, AML_F(start_dependent, flags),
            NATIVE_F(start_dependent, compatibility), IMM(0)),
         OP(BIT_FIELD_2, AML_F(start_dependent, flags),
