@@ -2738,6 +2738,12 @@ static void res_init_I2CWithoutVendorData(uacpi_resource *resource)
     resource->i2c_connection.common.vendor_data_length = 1;
 }
 
+static void res_init_SerialBadType(uacpi_resource *resource)
+{
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->i2c_connection.common.type = 0xFF;
+}
+
 static void res_init_IrqOutOfRange(uacpi_resource *resource)
 {
     resource->type = UACPI_RESOURCE_TYPE_IRQ;
@@ -2767,6 +2773,7 @@ static const struct malformed_native_test_case malformed_native_tests[] = {
     MALFORMED_NATIVE_TEST_CASE(ExtendedIrqWithoutInterrupts),
     MALFORMED_NATIVE_TEST_CASE(GpioWithoutPinTable),
     MALFORMED_NATIVE_TEST_CASE(I2CWithoutVendorData),
+    MALFORMED_NATIVE_TEST_CASE(SerialBadType),
     MALFORMED_NATIVE_TEST_CASE(IrqOutOfRange),
     MALFORMED_NATIVE_TEST_CASE(DmaChannelOutOfRange),
 };
