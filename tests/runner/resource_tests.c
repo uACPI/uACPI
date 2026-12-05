@@ -2858,6 +2858,22 @@ static void res_init_IrqWakeCapable(uacpi_resource *resource)
     irq->irqs[0] = 5;
 }
 
+TEST_CASE_AML(
+    IrqUnencodablePolarity,
+    {
+        0x23, 0x20, 0x00, 0x00,
+
+        AML_END_TAG,
+    }
+)
+static void res_init_IrqUnencodablePolarity(uacpi_resource *resource)
+{
+    res_init_IrqWakeCapable(resource);
+    resource->irq.triggering = UACPI_TRIGGERING_LEVEL;
+    resource->irq.polarity = UACPI_POLARITY_ACTIVE_BOTH;
+    resource->irq.wake_capability = UACPI_NOT_WAKE_CAPABLE;
+}
+
 struct encode_test_case {
     const char *name;
     void (*init)(uacpi_resource *resource);
@@ -2877,6 +2893,7 @@ static const struct encode_test_case encode_test_cases[] = {
     ENCODE_TEST_CASE(GpioIoFromPointers),
     ENCODE_TEST_CASE(I2CFromPointers),
     ENCODE_TEST_CASE(IrqWakeCapable),
+    ENCODE_TEST_CASE(IrqUnencodablePolarity),
 };
 
 static void run_encode_resource_tests(void)
