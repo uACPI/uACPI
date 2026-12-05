@@ -197,7 +197,7 @@ enum uacpi_resource_convert_opcode {
      * aml_size with the pointer written to the offset at 'arg2'.
      *
      * native -> AML:
-     * Read the pin table from resource size offset, write aml_size to
+     * Read the pin table from the pointer at offset 'arg2', write aml_size to
      * 'aml_offset'. Copy accumulator bytes to the offset at aml_size.
      */
     UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE,
