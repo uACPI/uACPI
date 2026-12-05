@@ -4733,6 +4733,33 @@ static uacpi_bool ctx_has_non_preempted_op(struct execution_context *ctx)
     return ctx->cur_op_ctx && !ctx->cur_op_ctx->preempted;
 }
 
+static uacpi_bool op_awaits_method_arg(struct execution_context *ctx)
+{
+    struct op_context *op_ctx = ctx->cur_op_ctx;
+
+    if (op_ctx == UACPI_NULL || !op_ctx->preempted)
+        return UACPI_FALSE;
+
+    return op_ctx->op->code >= UACPI_AML_OP_InternalOpMethodCall0Args &&
+           op_ctx->op->code <= UACPI_AML_OP_InternalOpMethodCall7Args;
+}
+
+static uacpi_status pass_zero_method_arg(struct execution_context *ctx)
+{
+    struct op_context *op_ctx = ctx->cur_op_ctx;
+    struct item *item;
+
+    item = item_array_last(&op_ctx->items);
+    item->obj = ctx_create_object(ctx, UACPI_OBJECT_INTEGER);
+    if (uacpi_unlikely(item->obj == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    item->type = ITEM_OBJECT;
+    op_ctx->preempted = UACPI_FALSE;
+    op_ctx->pc++;
+    return UACPI_STATUS_OK;
+}
+
 static uacpi_bool op_begins_statement(struct execution_context *ctx)
 {
     if (ctx->cur_op_ctx != UACPI_NULL)
@@ -6730,6 +6757,13 @@ uacpi_status uacpi_execute_control_method(
                 continue;
 
             if (!call_frame_has_code(ctx->cur_frame)) {
+                if (op_awaits_method_arg(ctx)) {
+                    ret = pass_zero_method_arg(ctx);
+                    if (uacpi_unlikely_error(ret))
+                        goto handle_method_abort;
+                    continue;
+                }
+
                 ret = return_last_result(ctx);
                 if (uacpi_unlikely_error(ret))
                     goto handle_method_abort;
