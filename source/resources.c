@@ -1453,16 +1453,47 @@ static uacpi_status validate_aml_extended_irq(
     return UACPI_STATUS_OK;
 }
 
-static uacpi_status validate_aml_resource(
+static uacpi_status validate_aml_serial(
     const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
 )
 {
     struct acpi_resource_serial *serial;
+    uacpi_u8 type_size;
+    uacpi_status ret;
 
+    serial = (struct acpi_resource_serial*)data;
+
+    ret = validate_aml_serial_type(serial->type);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    type_size = aml_serial_resource_to_extra_aml_size[serial->type];
+    if (uacpi_unlikely(serial->type_data_length < type_size)) {
+        uacpi_error(
+            "invalid type-specific data length: %d, expected at least %d",
+            serial->type_data_length, type_size
+        );
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    if (uacpi_unlikely(spec->aml_size + serial->type_data_length > size)) {
+        uacpi_error(
+            "serial bus descriptor of %d bytes can't hold %d bytes of "
+            "type-specific data", size, serial->type_data_length
+        );
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
+static uacpi_status validate_aml_resource(
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
+)
+{
     switch (spec->type) {
     case UACPI_AML_RESOURCE_SERIAL_CONNECTION:
-        serial = (struct acpi_resource_serial*)data;
-        return validate_aml_serial_type(serial->type);
+        return validate_aml_serial(spec, data, size);
     case UACPI_AML_RESOURCE_EXTENDED_IRQ:
         return validate_aml_extended_irq(spec, data, size);
     default:
@@ -1950,14 +1981,6 @@ static uacpi_iteration_decision do_aml_resource_to_native(
             base_aml_size_with_header += extra_size;
 
             type_length = serial_bus_common->type_data_length;
-            if (uacpi_unlikely(type_length < extra_size)) {
-                uacpi_error(
-                    "invalid type-specific data length: %d, "
-                    "expected at least %d", type_length, extra_size
-                );
-                ctx->st = UACPI_STATUS_AML_INVALID_RESOURCE;
-                return UACPI_ITERATION_DECISION_BREAK;
-            }
 
             /*
              * Calculate the length of the vendor data. All the extra data
