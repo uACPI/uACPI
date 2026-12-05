@@ -86,6 +86,7 @@ static const struct api_test builtin_tests[] = {
     { "resource-tests", run_resource_tests, 0 },
     { "i2c-large-vendor-data", test_i2c_large_vendor_data, 0 },
     { "large-vendor-resource", test_large_vendor_resource, 0 },
+    { "empty-vendor-resource", test_empty_vendor_resource, 0 },
     { "fixed-events", test_fixed_events, 0 },
     {
         "mmio-pm1-event-block", test_mmio_pm1_evt_blk,
