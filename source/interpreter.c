@@ -418,6 +418,51 @@ static void ctx_release_object(
     ctx->object_cache_size++;
 }
 
+static uacpi_bool do_object_is_exclusively_owned(
+    uacpi_object *obj, uacpi_u8 depth
+)
+{
+    uacpi_package *pkg;
+    uacpi_size i;
+
+    if (obj == UACPI_NULL)
+        return UACPI_FALSE;
+    if (uacpi_shareable_refcount(obj) != 1)
+        return UACPI_FALSE;
+
+    switch (obj->type) {
+    case UACPI_OBJECT_UNINITIALIZED:
+    case UACPI_OBJECT_INTEGER:
+        return UACPI_TRUE;
+    case UACPI_OBJECT_STRING:
+    case UACPI_OBJECT_BUFFER:
+        return uacpi_shareable_refcount(obj->buffer) == 1;
+    case UACPI_OBJECT_PACKAGE:
+        break;
+    default:
+        return UACPI_FALSE;
+    }
+
+    if (depth == 0)
+        return UACPI_FALSE;
+
+    pkg = obj->package;
+    if (uacpi_shareable_refcount(pkg) != 1)
+        return UACPI_FALSE;
+
+    for (i = 0; i < pkg->count; ++i) {
+        if (!do_object_is_exclusively_owned(pkg->objects[i], depth - 1))
+            return UACPI_FALSE;
+    }
+
+    return UACPI_TRUE;
+}
+
+static uacpi_bool object_is_exclusively_owned(uacpi_object *obj)
+{
+    return do_object_is_exclusively_owned(obj, 4);
+}
+
 #define AML_READ(ptr, offset) (*(((uacpi_u8*)(ptr)) + offset))
 
 static uacpi_status parse_nameseg(uacpi_u8 *cursor,
@@ -921,12 +966,18 @@ static uacpi_status handle_package(struct execution_context *ctx)
         num_defined_elements = num_elements;
     }
 
-    // 2. Create every object in the package, start as uninitialized
+    // 2. Create every object past the defined ones as uninitialized
     if (uacpi_unlikely(!uacpi_package_fill(package, num_elements,
-                                           UACPI_PREALLOC_OBJECTS_YES)))
+                                           UACPI_PREALLOC_OBJECTS_NO)))
         return UACPI_STATUS_OUT_OF_MEMORY;
 
-    // 3. Go through every defined object and copy it into the package
+    for (i = num_defined_elements; i < num_elements; ++i) {
+        package->objects[i] = uacpi_create_object(UACPI_OBJECT_UNINITIALIZED);
+        if (uacpi_unlikely(package->objects[i] == UACPI_NULL))
+            return UACPI_STATUS_OUT_OF_MEMORY;
+    }
+
+    // 3. Go through every defined object and move or copy it into the package
     for (i = 0; i < num_defined_elements; ++i) {
         uacpi_size base_pkg_index;
         uacpi_status ret;
@@ -980,6 +1031,16 @@ static uacpi_status handle_package(struct execution_context *ctx)
             item->obj = obj;
             item->type = ITEM_OBJECT;
         }
+
+        if (object_is_exclusively_owned(obj)) {
+            uacpi_object_ref(obj);
+            package->objects[i] = obj;
+            continue;
+        }
+
+        package->objects[i] = uacpi_create_object(UACPI_OBJECT_UNINITIALIZED);
+        if (uacpi_unlikely(package->objects[i] == UACPI_NULL))
+            return UACPI_STATUS_OUT_OF_MEMORY;
 
         ret = uacpi_object_assign(package->objects[i], obj,
                                   UACPI_ASSIGN_BEHAVIOR_DEEP_COPY);
@@ -2613,7 +2674,7 @@ static uacpi_status object_copy_for_overwrite(
     uacpi_status ret;
     uacpi_object *obj;
 
-    if (object_is_package_index(src)) {
+    if (object_is_package_index(src) || object_is_exclusively_owned(src)) {
         uacpi_object_ref(src);
         *out_obj = src;
         return UACPI_STATUS_OK;
@@ -4611,7 +4672,8 @@ static uacpi_status handle_code_block(struct execution_context *ctx)
 static uacpi_status handle_return(struct execution_context *ctx)
 {
     uacpi_status ret;
-    uacpi_object *dst = UACPI_NULL;
+    uacpi_object *dst = UACPI_NULL, *src;
+    enum uacpi_assign_behavior behavior;
 
     ctx->cur_frame->code_offset = ctx->cur_frame->method->size;
     ret = method_get_ret_object(ctx, &dst);
@@ -4621,16 +4683,13 @@ static uacpi_status handle_return(struct execution_context *ctx)
     if (dst == UACPI_NULL)
         return UACPI_STATUS_OK;
 
-    /*
-     * Should be possible to move here if method returns a literal
-     * like Return(Buffer { ... }), otherwise we have to copy just to
-     * be safe.
-     */
-    return uacpi_object_assign(
-        dst,
-        item_array_at(&ctx->cur_op_ctx->items, 0)->obj,
-        UACPI_ASSIGN_BEHAVIOR_DEEP_COPY
-    );
+    src = item_array_at(&ctx->cur_op_ctx->items, 0)->obj;
+
+    behavior = UACPI_ASSIGN_BEHAVIOR_DEEP_COPY;
+    if (object_is_exclusively_owned(src))
+        behavior = UACPI_ASSIGN_BEHAVIOR_SHALLOW_COPY;
+
+    return uacpi_object_assign(dst, src, behavior);
 }
 
 static void refresh_ctx_pointers(struct execution_context *ctx)
@@ -6158,6 +6217,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
         case UACPI_PARSE_OP_OBJECT_COPY_TO_PREV: {
             uacpi_object *src;
             struct item *dst;
+            uacpi_bool transfer;
 
             if (!ctx->prev_op_ctx)
                 break;
@@ -6201,7 +6261,11 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 dst = item_array_last(&ctx->prev_op_ctx->items);
                 dst->type = ITEM_OBJECT;
 
-                if (op == UACPI_PARSE_OP_OBJECT_TRANSFER_TO_PREV) {
+                transfer = op == UACPI_PARSE_OP_OBJECT_TRANSFER_TO_PREV;
+                if (object_is_exclusively_owned(src))
+                    transfer = UACPI_TRUE;
+
+                if (transfer) {
                     dst->obj = src;
                     uacpi_object_ref(dst->obj);
                 } else {
@@ -6256,6 +6320,11 @@ static uacpi_status exec_op(struct execution_context *ctx)
             // An Index() of a package must keep referring to the same slot
             if (object_is_package_index(item->obj)) {
                 uacpi_object_unref(temp);
+                break;
+            }
+
+            if (object_is_exclusively_owned(item->obj)) {
+                ctx_release_object(ctx, temp);
                 break;
             }
 
