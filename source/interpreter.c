@@ -3302,7 +3302,8 @@ static uacpi_status handle_mid(struct execution_context *ctx)
     dst_buf = dst->buffer;
 
     is_string = src->type == UACPI_OBJECT_STRING;
-    get_object_storage(src, &src_buf, UACPI_FALSE);
+    // NT counts the NUL terminator of a string as part of it here
+    get_object_storage(src, &src_buf, UACPI_TRUE);
 
     if (uacpi_unlikely(src_buf.length == 0 || idx >= src_buf.length ||
                        len == 0)) {
