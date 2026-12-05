@@ -2365,6 +2365,67 @@ static const struct test_case test_cases[] = {
     TEST_CASE_PTRS(CSI2Bus),
 };
 
+TEST_CASE_AML(
+    GpioIntBadVendorDataOffset,
+    {
+        0x8C, 0x18, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x40, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x41, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+struct invalid_test_case {
+    const char *name;
+    uint8_t *aml_bytes;
+    size_t num_aml_bytes;
+};
+
+#define INVALID_TEST_CASE(name)               \
+    {                                         \
+        #name,                                \
+        res_aml_##name,                       \
+        UACPI_ARRAY_SIZE(res_aml_##name),     \
+    }
+
+static const struct invalid_test_case invalid_test_cases[] = {
+    INVALID_TEST_CASE(GpioIntBadVendorDataOffset),
+};
+
+static void run_invalid_resource_tests(void)
+{
+    const struct invalid_test_case *test;
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource *resource;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(invalid_test_cases); i++) {
+        test = &invalid_test_cases[i];
+        printf("Running invalid resource test '%s'...", test->name);
+
+        aml_buffer.bytes = test->aml_bytes;
+        aml_buffer.length = test->num_aml_bytes;
+
+        ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+        if (ret != UACPI_STATUS_AML_INVALID_RESOURCE)
+            error("from_aml returned %s\n", uacpi_status_to_string(ret));
+
+        ret = uacpi_get_resource_from_buffer(aml_buffer, &resource);
+        if (ret != UACPI_STATUS_AML_INVALID_RESOURCE) {
+            error(
+                "get_resource_from_buffer returned %s\n",
+                uacpi_status_to_string(ret)
+            );
+        }
+
+        puts("OK");
+    }
+}
+
 static bool have_offset(const struct test_case *test, size_t offset)
 {
     size_t i;
@@ -2380,6 +2441,8 @@ void run_resource_tests(void)
 {
     size_t fail_count = 0;
     size_t i;
+
+    run_invalid_resource_tests();
 
     if (sizeof(void*) == 4) {
         /*
