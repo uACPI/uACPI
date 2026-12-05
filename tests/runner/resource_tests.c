@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <uacpi/internal/resources.h> // This is private API, but we have to use it for tests here.
 #include <uacpi/resources.h>
 
@@ -2377,6 +2378,25 @@ TEST_CASE_AML(
     }
 )
 
+TEST_CASE_AML(
+    ExtendedIrqTooManyInterrupts,
+    {
+        0x89, 0x06, 0x00, 0x01, 0xFF, 0x05, 0x00, 0x00,
+        0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    ExtendedIrqWithoutInterrupts,
+    {
+        0x89, 0x02, 0x00, 0x01, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
 struct invalid_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2392,6 +2412,8 @@ struct invalid_test_case {
 
 static const struct invalid_test_case invalid_test_cases[] = {
     INVALID_TEST_CASE(GpioIntBadVendorDataOffset),
+    INVALID_TEST_CASE(ExtendedIrqTooManyInterrupts),
+    INVALID_TEST_CASE(ExtendedIrqWithoutInterrupts),
 };
 
 static void run_invalid_resource_tests(void)
@@ -2426,6 +2448,35 @@ static void run_invalid_resource_tests(void)
     }
 }
 
+static void expect_native_rejected(const char *name, uacpi_resource *resource)
+{
+    uacpi_resources resources;
+    uacpi_object *resource_template = NULL;
+    uacpi_status ret;
+
+    printf("Running invalid native resource test '%s'...", name);
+
+    resources.length = resource->length;
+    resources.entries = resource;
+
+    ret = uacpi_native_resources_to_aml(&resources, &resource_template);
+    if (ret != UACPI_STATUS_INVALID_ARGUMENT)
+        error("to_aml returned %s\n", uacpi_status_to_string(ret));
+
+    puts("OK");
+}
+
+static void run_invalid_native_resource_tests(void)
+{
+    uacpi_resource *resource;
+
+    resource = do_calloc(1, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    resource->length = sizeof(*resource);
+    expect_native_rejected("ExtendedIrqWithoutInterrupts", resource);
+    free(resource);
+}
+
 static bool have_offset(const struct test_case *test, size_t offset)
 {
     size_t i;
@@ -2443,6 +2494,7 @@ void run_resource_tests(void)
     size_t i;
 
     run_invalid_resource_tests();
+    run_invalid_native_resource_tests();
 
     if (sizeof(void*) == 4) {
         /*
