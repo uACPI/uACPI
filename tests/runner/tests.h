@@ -6,6 +6,7 @@ void test_large_vendor_resource(void);
 void test_empty_vendor_resource(void);
 void test_object_api(void);
 void test_address_spaces(void);
+void test_gas_mappings(void);
 void test_global_lock(void);
 void test_global_lock_nesting(void);
 void test_opregion_concurrency(void);

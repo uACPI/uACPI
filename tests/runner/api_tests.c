@@ -3,6 +3,8 @@
 #include "tests.h"
 #include <inttypes.h>
 #include <string.h>
+#include <uacpi/acpi.h>
+#include <uacpi/io.h>
 #include <uacpi/kernel_api.h>
 #include <uacpi/namespace.h>
 #include <uacpi/notify.h>
@@ -561,6 +563,33 @@ static uacpi_status uninstaller_handler(
     default:
         return UACPI_STATUS_INVALID_ARGUMENT;
     }
+}
+
+void test_gas_mappings(void)
+{
+    struct acpi_gas gas = { 0 };
+    uacpi_u64 value;
+    uacpi_status st;
+
+    gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_MEMORY;
+    gas.register_bit_offset = 4;
+    gas.register_bit_width = 8;
+    gas.access_size = 1;
+    gas.address = 0x10000;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_ok_status(st);
+    st = uacpi_gas_write(&gas, value);
+    ensure_ok_status(st);
+
+    gas.register_bit_offset = 0;
+    gas.register_bit_width = 24;
+    gas.address = 0x20000;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_ok_status(st);
+    st = uacpi_gas_write(&gas, value);
+    ensure_ok_status(st);
 }
 
 void test_address_spaces(void)
