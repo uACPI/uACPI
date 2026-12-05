@@ -845,6 +845,118 @@ static void test_failed_table_override(void)
         error("unexpected status: %s\n", uacpi_status_to_string(st));
 }
 
+#ifdef UACPI_PHYS_ADDR_IS_32BITS
+#define ABOVE_4GIB(ptr) ((1ull << 32) | (uintptr_t)(ptr))
+
+static void test_xsdt_above_4gib(void)
+{
+    static struct acpi_sdt_hdr in_xsdt, in_rsdt;
+    static uacpi_u64 xsdt[8], rsdt[8];
+    uacpi_u64 entry;
+    uacpi_table tbl;
+    uacpi_status st;
+
+    init_test_table(&in_xsdt, "TSTX", "uTESTTBL");
+    init_test_table(&in_rsdt, "TSTR", "uTESTTBL");
+
+    entry = (uintptr_t)&in_xsdt;
+    init_root_table(xsdt, ACPI_XSDT_SIGNATURE, &entry, 1, 8);
+    entry = (uintptr_t)&in_rsdt;
+    init_root_table(rsdt, ACPI_RSDT_SIGNATURE, &entry, 1, 4);
+
+    uacpi_state_reset();
+    st = init_tables_from_rsdp((uintptr_t)rsdt, ABOVE_4GIB(xsdt));
+    ensure_ok_status(st);
+
+    find_one_table("TSTR");
+    ensure_not_found(uacpi_table_find_by_signature("TSTX", &tbl));
+}
+
+static void test_xsdt_entry_above_4gib(void)
+{
+    static struct acpi_sdt_hdr above, below;
+    static uacpi_u64 xsdt[8];
+    uacpi_u64 entries[2];
+    uacpi_table tbl;
+    uacpi_status st;
+
+    init_test_table(&above, "TSTA", "uTESTTBL");
+    init_test_table(&below, "TSTB", "uTESTTBL");
+
+    entries[0] = ABOVE_4GIB(&above);
+    entries[1] = (uintptr_t)&below;
+    init_root_table(xsdt, ACPI_XSDT_SIGNATURE, entries, 2, 8);
+
+    uacpi_state_reset();
+    st = init_tables_from_rsdp(0, (uintptr_t)xsdt);
+    ensure_ok_status(st);
+
+    find_one_table("TSTB");
+    ensure_not_found(uacpi_table_find_by_signature("TSTA", &tbl));
+}
+
+static void test_fadt_addresses_above_4gib(void)
+{
+    static struct acpi_sdt_hdr dsdt_above, dsdt_below;
+    struct acpi_fadt fadt, *installed;
+    uacpi_table_identifiers id;
+    uacpi_table tbl;
+    uacpi_size count;
+    uacpi_status st;
+
+    init_test_table(&dsdt_above, ACPI_DSDT_SIGNATURE, "uDSDTHI ");
+    init_test_table(&dsdt_below, ACPI_DSDT_SIGNATURE, "uDSDTLO ");
+
+    init_test_fadt(&fadt);
+    fadt.x_dsdt = ABOVE_4GIB(&dsdt_above);
+    fadt.dsdt = (uintptr_t)&dsdt_below;
+    fadt.x_firmware_ctrl = ABOVE_4GIB(&dsdt_above);
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    ensure_ok_status(st);
+
+    st = uacpi_table_fadt(&installed);
+    ensure_ok_status(st);
+    if (installed->x_firmware_ctrl != 0)
+        error("a FACS above 4GiB wasn't ignored\n");
+
+    memset(&id, 0, sizeof(id));
+    memcpy(id.signature.text, ACPI_DSDT_SIGNATURE, sizeof(id.signature));
+    memcpy(id.oem_table_id, "uDSDTLO ", sizeof(id.oem_table_id));
+    st = uacpi_table_find(&id, &tbl);
+    ensure_ok_status(st);
+    uacpi_table_unref(&tbl);
+
+    memcpy(id.oem_table_id, "uDSDTHI ", sizeof(id.oem_table_id));
+    ensure_not_found(uacpi_table_find(&id, &tbl));
+
+    init_test_fadt(&fadt);
+    fadt.x_dsdt = ABOVE_4GIB(&dsdt_above);
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    count = uacpi_table_count();
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    if (st != UACPI_STATUS_MAPPING_FAILED)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+
+    ensure_table_count(count);
+}
+
+static void test_table_override_above_4gib(void)
+{
+    static struct acpi_sdt_hdr replacement;
+    uacpi_status st;
+
+    init_test_table(&replacement, "TSTP", "uTESTTBL");
+
+    st = install_overridden_table(ABOVE_4GIB(&replacement));
+    if (st != UACPI_STATUS_MAPPING_FAILED)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+}
+#endif
+
 static struct {
     const char *name;
     void (*func)(void);
@@ -860,6 +972,12 @@ static struct {
     { "unprintable-table-ids", test_unprintable_table_ids },
     { "denied-firmware-tables", test_denied_firmware_tables },
     { "failed-table-override", test_failed_table_override },
+#ifdef UACPI_PHYS_ADDR_IS_32BITS
+    { "xsdt-above-4gib", test_xsdt_above_4gib },
+    { "xsdt-entry-above-4gib", test_xsdt_entry_above_4gib },
+    { "fadt-addresses-above-4gib", test_fadt_addresses_above_4gib },
+    { "table-override-above-4gib", test_table_override_above_4gib },
+#endif
 };
 
 static arg_spec_t BUILTIN_ARG = ARG_PARAM(
