@@ -1,5 +1,6 @@
 #include "argparser.h"
 #include "helpers.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <uacpi/acpi.h>
@@ -12,8 +13,19 @@ _Alignas(void*)
 #endif
 static uint8_t g_early_table_buf[4096];
 
+static bool g_logged_unprintable;
+
 void uacpi_kernel_log(enum uacpi_log_level lvl, const char *text)
 {
+    const char *c;
+
+    for (c = text; *c != '\0'; c++) {
+        if (*c == '\n')
+            continue;
+        if (!isprint((unsigned char)*c))
+            g_logged_unprintable = true;
+    }
+
     printf("[%s] %s", uacpi_log_level_to_string(lvl), text);
 }
 
@@ -649,6 +661,30 @@ static void test_fadt_invalid_register_widths(void)
     check_gas_width("gpe0_blk", &installed->x_gpe0_blk, 128);
 }
 
+static void test_unprintable_table_ids(void)
+{
+    uint8_t mcfg[sizeof(test_mcfg)];
+    uint8_t short_table[8] = { 'S', 'H', 0x01, 'T', 8, 0, 0, 0 };
+    struct acpi_sdt_hdr *hdr;
+    uacpi_table tbl;
+    uacpi_status st;
+
+    memcpy(mcfg, test_mcfg, sizeof(mcfg));
+    hdr = (struct acpi_sdt_hdr*)mcfg;
+    hdr->oemid[1] = 0x01;
+    hdr->oem_table_id[2] = (char)0xFF;
+    hdr->oem_table_id[5] = 0x7F;
+
+    // The checksum is stale now, so its warning logs the IDs as well
+    st = uacpi_table_install(mcfg, &tbl);
+    ensure_ok_status(st);
+    uacpi_table_unref(&tbl);
+
+    st = uacpi_table_install(short_table, UACPI_NULL);
+    if (st != UACPI_STATUS_INVALID_TABLE_LENGTH)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+}
+
 static struct {
     const char *name;
     void (*func)(void);
@@ -661,6 +697,7 @@ static struct {
     { "misaligned-early-tables-buffer", test_misaligned_early_tables_buffer },
     { "fadt-with-unmappable-dsdt", test_fadt_with_unmappable_dsdt },
     { "fadt-invalid-register-widths", test_fadt_invalid_register_widths },
+    { "unprintable-table-ids", test_unprintable_table_ids },
 };
 
 static arg_spec_t BUILTIN_ARG = ARG_PARAM(
@@ -720,6 +757,9 @@ int main(int argc, char *argv[])
     for (i = 0; i < UACPI_ARRAY_SIZE(test_cases); i++) {
         if (strcmp(test_case, test_cases[i].name) == 0) {
             test_cases[i].func();
+            if (g_logged_unprintable)
+                error("logged a message with non-printable characters");
+
             uacpi_state_reset();
             delete_xsdt(xsdt, 0);
             return 0;
