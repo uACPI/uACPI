@@ -52,6 +52,9 @@ static const struct api_test {
 #ifdef UACPI_PHYS_ADDR_IS_32BITS
     { "check-mappings-above-4gib", test_mappings_above_4gib, 0 },
 #endif
+#if UACPI_POINTER_SIZE == 4
+    { "check-regions-of-4gib-or-more", test_regions_of_4gib_or_more, 0 },
+#endif
 #ifdef UACPI_NAMESPACE_NODE_USER_DATA
     {
         "check-namespace-node-user-data",

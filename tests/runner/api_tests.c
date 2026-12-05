@@ -2112,3 +2112,39 @@ void test_mappings_above_4gib(void)
     ensure_ok_status(st);
 }
 #endif
+
+#if UACPI_POINTER_SIZE == 4
+static uacpi_status attach_only_handler(uacpi_region_op op, uacpi_handle data)
+{
+    UACPI_UNUSED(data);
+
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+void test_regions_of_4gib_or_more(void)
+{
+    uacpi_u64 value;
+    uacpi_status st;
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RMBG", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RIBG", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_install_address_space_handler(
+        uacpi_namespace_root(), UACPI_ADDRESS_SPACE_PCC, attach_only_handler,
+        UACPI_NULL
+    );
+    ensure_ok_status(st);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RPBG", &value);
+    ensure_status(st, UACPI_STATUS_OUT_OF_MEMORY);
+}
+#endif
