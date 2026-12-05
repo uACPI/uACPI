@@ -348,6 +348,11 @@ static uacpi_size size_for_aml_extended_irq(
     uacpi_resource_extended_irq *irq = &resource->extended_irq;
     uacpi_size size;
 
+    if (uacpi_unlikely(irq->num_irqs == 0)) {
+        uacpi_error("extended IRQ resource has no interrupts");
+        return 0;
+    }
+
     size = aml_size_with_header(spec);
     size += irq->num_irqs * 4;
     size += size_for_aml_resource_source(&irq->source, UACPI_TRUE);
@@ -1422,8 +1427,34 @@ static uacpi_status validate_aml_serial_type(uacpi_u8 type)
     return UACPI_STATUS_OK;
 }
 
+static uacpi_status validate_aml_extended_irq(
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
+)
+{
+    struct acpi_resource_extended_irq *irq;
+    uacpi_size irqs_size;
+
+    irq = (struct acpi_resource_extended_irq*)data;
+
+    if (uacpi_unlikely(irq->num_irqs == 0)) {
+        uacpi_error("extended IRQ descriptor has no interrupts");
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    irqs_size = irq->num_irqs * sizeof(uacpi_u32);
+    if (uacpi_unlikely(spec->aml_size + irqs_size > size)) {
+        uacpi_error(
+            "extended IRQ descriptor of %d bytes can't hold %d interrupts",
+            size, irq->num_irqs
+        );
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
 static uacpi_status validate_aml_resource(
-    const struct uacpi_resource_spec *spec, uacpi_u8 *data
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
 )
 {
     struct acpi_resource_serial *serial;
@@ -1432,6 +1463,8 @@ static uacpi_status validate_aml_resource(
     case UACPI_AML_RESOURCE_SERIAL_CONNECTION:
         serial = (struct acpi_resource_serial*)data;
         return validate_aml_serial_type(serial->type);
+    case UACPI_AML_RESOURCE_EXTENDED_IRQ:
+        return validate_aml_extended_irq(spec, data, size);
     default:
         return UACPI_STATUS_OK;
     }
@@ -1480,7 +1513,7 @@ uacpi_status uacpi_for_each_aml_resource(
             return UACPI_STATUS_INTERNAL_ERROR;
         }
 
-        ret = validate_aml_resource(spec, data);
+        ret = validate_aml_resource(spec, data, resource_size);
         if (uacpi_unlikely_error(ret))
             return ret;
 
