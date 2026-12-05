@@ -359,8 +359,63 @@ struct execution_context {
     struct op_context *prev_op_ctx;
     struct op_context *cur_op_ctx;
 
+    /*
+     * A small cache of objects we reuse between ops instead of allocating every
+     * time.
+     */
+    uacpi_object *object_cache[16];
+    uacpi_u8 object_cache_size;
+
     uacpi_u8 sync_level;
 };
+
+static uacpi_object *ctx_create_object(
+    struct execution_context *ctx, uacpi_object_type type
+)
+{
+    uacpi_object *obj;
+
+    if (ctx->object_cache_size == 0)
+        return uacpi_create_object(type);
+
+    obj = ctx->object_cache[ctx->object_cache_size - 1];
+    if (uacpi_unlikely(!uacpi_construct_object(obj, type)))
+        return UACPI_NULL;
+
+    ctx->object_cache_size--;
+    return obj;
+}
+
+/*
+ * An object with a single reference is only reachable through the op item
+ * that is releasing it, so it can be reused for the next op.
+ */
+static uacpi_bool ctx_can_cache_object(
+    struct execution_context *ctx, uacpi_object *obj
+)
+{
+    if (uacpi_shareable_refcount(obj) != 1)
+        return UACPI_FALSE;
+
+    return ctx->object_cache_size < UACPI_ARRAY_SIZE(ctx->object_cache);
+}
+
+static void ctx_release_object(
+    struct execution_context *ctx, uacpi_object *obj
+)
+{
+    if (obj == UACPI_NULL)
+        return;
+
+    if (!ctx_can_cache_object(ctx, obj)) {
+        uacpi_object_unref(obj);
+        return;
+    }
+
+    uacpi_destruct_object(obj);
+    ctx->object_cache[ctx->object_cache_size] = obj;
+    ctx->object_cache_size++;
+}
 
 #define AML_READ(ptr, offset) (*(((uacpi_u8*)(ptr)) + offset))
 
@@ -4925,7 +4980,9 @@ static uacpi_status push_op(struct execution_context *ctx)
     return UACPI_STATUS_OK;
 }
 
-static uacpi_bool pop_item(struct op_context *op_ctx)
+static uacpi_bool pop_item(
+    struct execution_context *ctx, struct op_context *op_ctx
+)
 {
     struct item *item;
 
@@ -4935,7 +4992,7 @@ static uacpi_bool pop_item(struct op_context *op_ctx)
     item = item_array_last(&op_ctx->items);
 
     if (item->type == ITEM_OBJECT)
-        uacpi_object_unref(item->obj);
+        ctx_release_object(ctx, item->obj);
 
     if (item->type == ITEM_NAMESPACE_NODE)
         uacpi_namespace_node_unref(item->node);
@@ -4949,7 +5006,7 @@ static void pop_op(struct execution_context *ctx)
     struct call_frame *frame = ctx->cur_frame;
     struct op_context *cur_op_ctx = ctx->cur_op_ctx;
 
-    while (pop_item(cur_op_ctx));
+    while (pop_item(ctx, cur_op_ctx));
 
     item_array_clear(&cur_op_ctx->items);
     op_context_array_pop(&frame->pending_ops);
@@ -5718,7 +5775,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 if (op == UACPI_PARSE_OP_OBJECT_ALLOC_TYPED)
                     type = op_decode_byte(op_ctx);
 
-                item->obj = uacpi_create_object(type);
+                item->obj = ctx_create_object(ctx, type);
                 if (uacpi_unlikely(item->obj == UACPI_NULL))
                     return UACPI_STATUS_OUT_OF_MEMORY;
             } else {
@@ -5922,7 +5979,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
             break;
 
         case UACPI_PARSE_OP_ITEM_POP:
-            pop_item(op_ctx);
+            pop_item(ctx, op_ctx);
             item = item_array_last(&op_ctx->items);
             break;
 
@@ -6503,6 +6560,11 @@ static void execution_context_release(struct execution_context *ctx)
 {
     if (ctx->ret)
         uacpi_object_unref(ctx->ret);
+
+    while (ctx->object_cache_size != 0) {
+        ctx->object_cache_size--;
+        uacpi_object_unref(ctx->object_cache[ctx->object_cache_size]);
+    }
 
     while (held_mutexes_array_size(&ctx->held_mutexes) != 0) {
         held_mutexes_array_remove_and_release(
