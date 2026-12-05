@@ -88,6 +88,7 @@ static const struct api_test builtin_api_tests[] = {
         API_TEST_MMIO_PM1_EVT_BLK
     },
     { "global-lock", test_global_lock, 0 },
+    { "gas-mappings", test_gas_mappings, 0 },
     {
         "bad-checksum-tables", test_bad_checksum_tables,
         API_TEST_BAD_CSUM_FATAL
