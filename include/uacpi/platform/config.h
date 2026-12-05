@@ -118,9 +118,8 @@ UACPI_BUILD_BUG_ON_WITH_MSG(
 // #define UACPI_USE_BUILTIN_STRING
 
 /*
- * Turns uacpi_phys_addr and uacpi_io_addr into a 32-bit type, and adds extra
- * code for address truncation. Needed for e.g. i686 platforms without PAE
- * support.
+ * Turns uacpi_phys_addr and uacpi_io_addr into a 32-bit type. Needed for e.g.
+ * i686 platforms without PAE support.
  */
 // #define UACPI_PHYS_ADDR_IS_32BITS
 
