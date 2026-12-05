@@ -1309,6 +1309,16 @@ static uacpi_bool pcc_write_completes_command(
     return offset == last_offset;
 }
 
+static uacpi_bool is_qword_system_io(
+    uacpi_operation_region *region, uacpi_field_unit *field
+)
+{
+    if (region->space != UACPI_ADDRESS_SPACE_SYSTEM_IO)
+        return UACPI_FALSE;
+
+    return field->access_width_bytes == 8;
+}
+
 uacpi_status uacpi_dispatch_opregion_io(
     uacpi_field_unit *field, uacpi_u32 offset, uacpi_region_op op,
     union uacpi_opregion_io_data data
@@ -1372,6 +1382,12 @@ uacpi_status uacpi_dispatch_opregion_io(
         );
         uacpi_free_dynamic_string(path);
         return UACPI_STATUS_AML_OUT_OF_BOUNDS_INDEX;
+    }
+
+    if (is_qword_system_io(region, field)) {
+        handler_data.rw.value = 0;
+        ret = UACPI_STATUS_OK;
+        goto io_done;
     }
 
     handler_data.rw.region_context = region->user_context;
