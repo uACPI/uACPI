@@ -145,6 +145,18 @@ static void dump_table_header(
     );
 }
 
+static uacpi_bool firmware_table_install_failed(uacpi_status ret)
+{
+    switch (ret) {
+    case UACPI_STATUS_OK:
+    case UACPI_STATUS_OVERRIDDEN:
+    case UACPI_STATUS_DENIED:
+        return UACPI_FALSE;
+    default:
+        return UACPI_TRUE;
+    }
+}
+
 static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
                                           uacpi_size entry_size)
 {
@@ -193,8 +205,7 @@ static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
         ret = uacpi_table_install_physical_with_origin(
             entry_addr, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_NULL
         );
-        if (uacpi_unlikely(ret != UACPI_STATUS_OK &&
-                           ret != UACPI_STATUS_OVERRIDDEN))
+        if (uacpi_unlikely(firmware_table_install_failed(ret)))
             goto error_out;
     }
 
@@ -372,11 +383,11 @@ uacpi_status uacpi_initialize_tables(void)
                 fadt->x_firmware_ctrl, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
                 ACPI_FACS_SIGNATURE, &tbl
             );
-            if (uacpi_unlikely(ret != UACPI_STATUS_OK &&
-                               ret != UACPI_STATUS_OVERRIDDEN))
+            if (uacpi_unlikely(firmware_table_install_failed(ret)))
                 return ret;
 
-            g_uacpi_rt_ctx.facs = tbl.ptr;
+            if (ret != UACPI_STATUS_DENIED)
+                g_uacpi_rt_ctx.facs = tbl.ptr;
         }
     }
 
@@ -925,7 +936,7 @@ out:
 
     if (virt != UACPI_NULL)
         uacpi_kernel_unmap(virt, hdr.length);
-    return UACPI_STATUS_OK;
+    return ret;
 }
 
 uacpi_status uacpi_table_install_physical_with_origin(
@@ -1706,10 +1717,10 @@ static uacpi_status install_dsdt(void)
         fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
         ACPI_DSDT_SIGNATURE, UACPI_NULL
     );
-    if (ret == UACPI_STATUS_OVERRIDDEN)
-        ret = UACPI_STATUS_OK;
+    if (uacpi_unlikely(firmware_table_install_failed(ret)))
+        return ret;
 
-    return ret;
+    return UACPI_STATUS_OK;
 }
 
 uacpi_status uacpi_table_fadt(struct acpi_fadt **out_fadt)
