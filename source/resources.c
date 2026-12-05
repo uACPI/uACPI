@@ -2012,6 +2012,8 @@ uacpi_status uacpi_native_resources_from_aml(
     ctx.buf = resources->entries;
 
     ret = uacpi_for_each_aml_resource(aml_buffer, do_aml_resource_to_native, &ctx);
+    if (uacpi_likely_success(ret))
+        ret = ctx.st;
     if (uacpi_unlikely_error(ret)) {
         uacpi_free_resources(resources);
         return ret;
@@ -2036,6 +2038,8 @@ uacpi_status uacpi_get_resource_from_buffer(
     );
     if (uacpi_unlikely_error(ret))
         return ret;
+    if (uacpi_unlikely_error(ctx.st))
+        return ctx.st;
 
     resource = uacpi_kernel_alloc_zeroed(ctx.size);
     if (uacpi_unlikely(resource == UACPI_NULL))
@@ -2046,6 +2050,8 @@ uacpi_status uacpi_get_resource_from_buffer(
     ctx.just_one = UACPI_TRUE;
 
     ret = uacpi_for_each_aml_resource(aml_buffer, do_aml_resource_to_native, &ctx);
+    if (uacpi_likely_success(ret))
+        ret = ctx.st;
     if (uacpi_unlikely_error(ret)) {
         uacpi_free_resource(resource);
         return ret;
