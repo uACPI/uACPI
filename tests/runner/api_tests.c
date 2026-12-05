@@ -2119,9 +2119,31 @@ void test_namespace_node_user_data(void)
 #endif
 
 #ifdef UACPI_PHYS_ADDR_IS_32BITS
+static uacpi_u64 g_handler_address;
+
+static uacpi_status record_address_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    uacpi_region_rw_data *data = op_data;
+
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ:
+        g_handler_address = data->address;
+        data->value = 0;
+        return UACPI_STATUS_OK;
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
 void test_mappings_above_4gib(void)
 {
     struct acpi_gas gas = { 0 };
+    uacpi_namespace_node *hmem;
     uacpi_u64 value;
     uacpi_status st;
 
@@ -2147,5 +2169,29 @@ void test_mappings_above_4gib(void)
 
     st = uacpi_gas_read(&gas, &value);
     ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_namespace_node_find(UACPI_NULL, "\\HMEM", &hmem);
+    ensure_ok_status(st);
+
+    st = uacpi_install_address_space_handler(
+        hmem, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY, record_address_handler,
+        UACPI_NULL
+    );
+    ensure_ok_status(st);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RHRF", &value);
+    ensure_ok_status(st);
+
+    if (g_handler_address != 0x100030004) {
+        error(
+            "handler got address 0x%016"PRIX64", expected 0x100030004",
+            g_handler_address
+        );
+    }
+
+    st = uacpi_uninstall_address_space_handler(
+        hmem, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY, record_address_handler
+    );
+    ensure_ok_status(st);
 }
 #endif
