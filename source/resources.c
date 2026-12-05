@@ -364,55 +364,8 @@ static uacpi_size extra_size_for_native_gpio_or_pins(
     const struct uacpi_resource_spec *spec, void *data, uacpi_size size
 )
 {
-    uacpi_size pin_table_offset;
-
-    /*
-     * These resources pretend to have variable layout by declaring "offset"
-     * fields, but the layout is hardcoded and mandated by the spec to be
-     * very specific. We can use the offset numbers here to calculate the final
-     * length.
-     *
-     * For example, the layout of GPIO connection _always_ looks as follows:
-     * [0...22] -> fixed data
-     * [23...<source name offset - 1>] -> pin table
-     * [<source name offset>...<vendor data offset - 1>] -> source name
-     * [<vendor data offset>...<data offset + data length>] -> vendor data
-     */
-    switch (spec->type) {
-    case UACPI_AML_RESOURCE_GPIO_CONNECTION: {
-        struct acpi_resource_gpio_connection *gpio = data;
-        pin_table_offset = gpio->pin_table_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_FUNCTION: {
-        struct acpi_resource_pin_function *pin = data;
-        pin_table_offset = pin->pin_table_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_CONFIGURATION: {
-        struct acpi_resource_pin_configuration *config = data;
-        pin_table_offset = config->pin_table_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_GROUP: {
-        struct acpi_resource_pin_group *group = data;
-        pin_table_offset = group->pin_table_offset;
-        break;
-    }
-
-    default:
-        return 0;
-    }
-
-    /*
-     * The size we get passed here does not include the header size because
-     * that's how resources are encoded. Subtract it here so that we get the
-     * correct final length.
-     */
-    return size - (pin_table_offset - LARGE_ITEM_HEADER_SIZE);
+    UACPI_UNUSED(data);
+    return size - spec->aml_size;
 }
 
 static uacpi_size size_for_aml_gpio_or_pins(
@@ -464,33 +417,6 @@ static uacpi_size size_for_aml_gpio_or_pins(
     size += vendor_length;
 
     return size;
-}
-
-static uacpi_size extra_size_for_native_pin_group(
-    const struct uacpi_resource_spec *spec, void *data, uacpi_size size
-)
-{
-    uacpi_size source_offset;
-
-    switch (spec->type) {
-    case UACPI_AML_RESOURCE_PIN_GROUP_FUNCTION: {
-        struct acpi_resource_pin_group_function *func = data;
-        source_offset = func->source_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_GROUP_CONFIGURATION: {
-        struct acpi_resource_pin_group_configuration *config = data;
-        source_offset = config->source_offset;
-        break;
-    }
-
-    default:
-        return 0;
-    }
-
-    // Same logic as extra_size_for_native_gpio_or_pins
-    return size - (source_offset - LARGE_ITEM_HEADER_SIZE);
 }
 
 static uacpi_size size_for_aml_pin_group(
@@ -1342,7 +1268,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_group_function,
         uacpi_resource_pin_group_function,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_pin_group,
+        .extra_size_for_native = extra_size_for_native_gpio_or_pins,
         .size_for_aml = size_for_aml_pin_group,
         .to_native = convert_pin_group_function,
         .to_aml = convert_pin_group_function,
@@ -1353,7 +1279,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_group_configuration,
         uacpi_resource_pin_group_configuration,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_pin_group,
+        .extra_size_for_native = extra_size_for_native_gpio_or_pins,
         .size_for_aml = size_for_aml_pin_group,
         .to_native = convert_pin_group_configuration,
         .to_aml = convert_pin_group_configuration,
@@ -1828,7 +1754,7 @@ static uacpi_iteration_decision do_aml_resource_to_native(
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_SOURCE:
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_SOURCE_NO_INDEX:
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_LABEL: {
-            uacpi_size offset = 0, max_offset, length = 0;
+            uacpi_size offset, max_offset, length = 0;
             uacpi_char *src_string, *dst_string;
             union {
                 void *ptr;
@@ -1850,8 +1776,26 @@ static uacpi_iteration_decision do_aml_resource_to_native(
                 max_offset = aml_size + header_size;
             }
 
-            offset += base_aml_size_with_header;
-            offset += accumulator;
+            if (insn->f1.aml_offset) {
+                uacpi_memcpy_zerout(&offset, src, sizeof(offset),
+                                    sizeof(uacpi_u16));
+                CHECK_AML_OFFSET(offset, "resource source");
+
+                if (uacpi_unlikely(offset > max_offset)) {
+                    uacpi_error(
+                        "resource source offset %zu is past its end %zu",
+                        offset, max_offset
+                    );
+                    ctx->st = UACPI_STATUS_AML_INVALID_RESOURCE;
+                    return UACPI_ITERATION_DECISION_BREAK;
+                }
+            } else {
+                offset = base_aml_size_with_header + accumulator;
+            }
+
+            dst_string = PTR_AT(
+                resource_end, offset - base_aml_size_with_header
+            );
 
             if (insn->code != UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_LABEL)
                 dst_name.source->index_present = UACPI_TRUE;
@@ -1883,7 +1827,6 @@ static uacpi_iteration_decision do_aml_resource_to_native(
                 return UACPI_ITERATION_DECISION_BREAK;
             }
 
-            dst_string = PTR_AT(resource_end, accumulator);
             uacpi_memcpy(dst_string, src_string, length);
 
             if (insn->code == UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_LABEL) {
@@ -1901,22 +1844,31 @@ static uacpi_iteration_decision do_aml_resource_to_native(
             uacpi_memcpy_zerout(&accumulator, src,
                                 sizeof(accumulator), sizeof(uacpi_u16));
             CHECK_AML_OFFSET(accumulator, "pin table");
-
-            accumulator -= base_aml_size_with_header;
             break;
 
         case UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE: {
-            uacpi_u16 entry_count = accumulator / 2;
+            uacpi_u16 pin_table_offset, entry_count;
+
+            uacpi_memcpy(&pin_table_offset, src, sizeof(pin_table_offset));
+            CHECK_AML_OFFSET(pin_table_offset, "pin table");
+
+            if (uacpi_unlikely(pin_table_offset > accumulator)) {
+                uacpi_error(
+                    "pin table offset %u is past its end %u",
+                    pin_table_offset, accumulator
+                );
+                ctx->st = UACPI_STATUS_AML_INVALID_RESOURCE;
+                return UACPI_ITERATION_DECISION_BREAK;
+            }
+
+            accumulator -= pin_table_offset;
+            entry_count = accumulator / 2;
 
             /*
              * Pin table is stored right at the end of the resource buffer,
              * copy the data there.
              */
-            uacpi_memcpy(
-                resource_end,
-                data + base_aml_size_with_header,
-                accumulator
-            );
+            uacpi_memcpy(resource_end, data + pin_table_offset, accumulator);
 
             // Set pin_table_length
             uacpi_memcpy(dst, &entry_count, sizeof(entry_count));
