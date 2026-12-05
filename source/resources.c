@@ -943,11 +943,15 @@ convert_generic_serial_bus[] = {
        NATIVE_F(serial_bus_common, type)),
     OP(RESOURCE_SOURCE_NO_INDEX, NATIVE_F(serial_bus_common, source)),
     OP(LOAD_8_NATIVE, NATIVE_F(serial_bus_common, type)),
-    OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_I2C), IMM(4)),
+    OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_I2C), IMM(5)),
         OP(BIT_FIELD_1, AML_F(serial, type_specific_flags),
            NATIVE_F(i2c_connection, addressing_mode), IMM(0)),
+
+        // _LVR is the high byte of the type-specific flags
+        OP(FIELD_8, AML_F(serial, type_specific_flags) + 1,
+           NATIVE_F(i2c_connection, legacy_virtual_register), IMM(0xFF)),
         OP(FIELD_32, AML_F(serial_i2c, connection_speed),
-           NATIVE_F(i2c_connection, connection_speed), IMM(0xFF)),
+           NATIVE_F(i2c_connection, connection_speed)),
         OP(FIELD_16, AML_F(serial_i2c, slave_address),
            NATIVE_F(i2c_connection, slave_address)),
         END(),
