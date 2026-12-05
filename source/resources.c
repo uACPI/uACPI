@@ -2290,9 +2290,15 @@ static uacpi_iteration_decision do_native_resource_to_aml(
         case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_1:
         case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_2:
         case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_3:
-        case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_6:
-            *dst |= *src << insn->f3.imm;
+        case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_6: {
+            uacpi_u8 mask;
+
+            mask = (insn->code - UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_1) + 1;
+            mask = (1 << mask) - 1;
+
+            *dst |= (*src & mask) << insn->f3.imm;
             break;
+        }
 
         case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_16:
             accumulator = aml_size;
