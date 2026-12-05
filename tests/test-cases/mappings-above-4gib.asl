@@ -19,6 +19,16 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
 
     OperationRegion (THIG, SystemMemory, 0x100020000, 0x100)
 
+    Device (HMEM) {
+        Name (_ADR, 0)
+
+        OperationRegion (HREG, SystemMemory, 0x100030000, 8)
+        Field (HREG, DWordAcc, NoLock, Preserve) {
+            Offset (4),
+            HRF1, 32
+        }
+    }
+
     Method (RMHI) {
         Return (MHIF)
     }
@@ -29,5 +39,9 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
 
     Method (LDHI) {
         Return (Load (THIG))
+    }
+
+    Method (RHRF) {
+        Return (\HMEM.HRF1)
     }
 }
