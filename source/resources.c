@@ -2404,17 +2404,21 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             break;
 
         case UACPI_RESOURCE_CONVERT_OPCODE_VENDOR_DATA: {
-            uacpi_u16 vendor_data_length, data_offset, vendor_data_offset;
+            uacpi_u16 vendor_data_length, vendor_data_offset;
             uacpi_u8 *vendor_data;
+            uacpi_size full_aml_size;
 
             // Read the vendor_data pointer
             uacpi_memcpy(&vendor_data, NATIVE_OFFSET(resource, insn->f3.arg2),
                          sizeof(void*));
             uacpi_memcpy(&vendor_data_length, src, sizeof(uacpi_u16));
 
-            if (vendor_data == UACPI_NULL) {
-                uacpi_size full_aml_size;
+            full_aml_size = aml_size;
+            full_aml_size += aml_resource_kind_to_header_size[
+                spec->resource_kind
+            ];
 
+            if (vendor_data == UACPI_NULL) {
                 if (uacpi_unlikely(vendor_data_length != 0)) {
                     uacpi_error(
                         "vendor_data_length is %d, but pointer is NULL",
@@ -2429,24 +2433,12 @@ static uacpi_iteration_decision do_native_resource_to_aml(
                  * that we fill the vendor data offset field correctly, meaning
                  * we set it to the total length of the resource.
                  */
-                full_aml_size = aml_size;
-                full_aml_size += aml_resource_kind_to_header_size[
-                    spec->resource_kind
-                ];
-
                 uacpi_memcpy(dst, &full_aml_size, sizeof(uacpi_u16));
                 break;
             }
 
-            /*
-             * Calculate the offset of vendor data from the end of the native
-             * resource and use it since it matches the offset from the end of
-             * the AML resource.
-             *
-             * Non-zero value means there's a source string in between.
-             */
-            data_offset = vendor_data - (uacpi_u8*)resource_end;
-            vendor_data_offset = data_offset + base_aml_size_with_header;
+            // Vendor data is always the last part of these descriptors
+            vendor_data_offset = full_aml_size - vendor_data_length;
 
             // Write vendor_data_offset
             uacpi_memcpy(dst, &vendor_data_offset, sizeof(uacpi_u16));

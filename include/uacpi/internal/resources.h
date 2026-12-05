@@ -211,10 +211,8 @@ enum uacpi_resource_convert_opcode {
      *
      * native -> AML:
      * Read vendor data from the pointer at offset 'arg2' and size at
-     * 'native_offset', the offset to write to is calculated as the difference
-     * between the data pointer and the native resource end pointer.
-     * offset + aml_size is written to 'aml_offset' and the data is copied
-     * there as well.
+     * 'native_offset'. The data is copied to the end of the AML resource, and
+     * its offset is written to 'aml_offset', followed by its size.
      */
     UACPI_RESOURCE_CONVERT_OPCODE_VENDOR_DATA,
 
