@@ -684,6 +684,166 @@ static void test_unprintable_table_ids(void)
         error("unexpected status: %s\n", uacpi_status_to_string(st));
 }
 
+static void init_test_table(
+    struct acpi_sdt_hdr *hdr, const char *signature, const char *oem_table_id
+)
+{
+    memset(hdr, 0, sizeof(*hdr));
+    memcpy(hdr->signature, signature, sizeof(hdr->signature));
+    memcpy(hdr->oem_table_id, oem_table_id, sizeof(hdr->oem_table_id));
+    hdr->length = sizeof(*hdr);
+    hdr->revision = 2;
+    hdr->checksum = gen_checksum(hdr, sizeof(*hdr));
+}
+
+static void init_root_table(
+    uacpi_u64 *buf, const char *signature, const uacpi_u64 *entries,
+    size_t num_entries, size_t entry_size
+)
+{
+    struct acpi_sdt_hdr *hdr = (struct acpi_sdt_hdr*)buf;
+    uint8_t *entry_bytes = (uint8_t*)(hdr + 1);
+    size_t i;
+
+    memset(hdr, 0, sizeof(*hdr));
+    memcpy(hdr->signature, signature, sizeof(hdr->signature));
+    hdr->length = sizeof(*hdr) + num_entries * entry_size;
+    hdr->revision = 1;
+
+    for (i = 0; i < num_entries; i++)
+        memcpy(entry_bytes + i * entry_size, &entries[i], entry_size);
+
+    hdr->checksum = gen_checksum(hdr, hdr->length);
+}
+
+static uacpi_status init_tables_from_rsdp(
+    uacpi_u32 rsdt_addr, uacpi_u64 xsdt_addr
+)
+{
+    static struct acpi_rsdp rsdp;
+
+    memset(&rsdp, 0, sizeof(rsdp));
+    memcpy(
+        rsdp.signature, ACPI_RSDP_SIGNATURE, sizeof(ACPI_RSDP_SIGNATURE) - 1
+    );
+    rsdp.revision = 2;
+    rsdp.rsdt_addr = rsdt_addr;
+    rsdp.length = sizeof(rsdp);
+    rsdp.xsdt_addr = xsdt_addr;
+    rsdp.checksum = gen_checksum(&rsdp, offsetof(struct acpi_rsdp, length));
+    rsdp.extended_checksum = gen_checksum(&rsdp, sizeof(rsdp));
+    g_rsdp = (uacpi_phys_addr)((uintptr_t)&rsdp);
+
+    return uacpi_setup_early_table_access(
+        g_early_table_buf, sizeof(g_early_table_buf)
+    );
+}
+
+static void ensure_not_found(uacpi_status st)
+{
+    if (st != UACPI_STATUS_NOT_FOUND)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+}
+
+static uacpi_table_installation_disposition deny_test_tables(
+    struct acpi_sdt_hdr *hdr, uacpi_u64 *out_override_address
+)
+{
+    UACPI_UNUSED(out_override_address);
+
+    if (strncmp(hdr->signature, "TSTD", 4) == 0)
+        return UACPI_TABLE_INSTALLATION_DISPOSITION_DENY;
+    if (strncmp(hdr->oem_table_id, "uDSDTDNY", 8) == 0)
+        return UACPI_TABLE_INSTALLATION_DISPOSITION_DENY;
+
+    return UACPI_TABLE_INSTALLATION_DISPOSITION_ALLOW;
+}
+
+static void test_denied_firmware_tables(void)
+{
+    static struct acpi_sdt_hdr denied, kept, dsdt;
+    static uacpi_u64 xsdt[8];
+    struct acpi_fadt fadt;
+    uacpi_table_identifiers id;
+    uacpi_u64 entries[2];
+    uacpi_table tbl;
+    uacpi_status st;
+
+    init_test_table(&denied, "TSTD", "uTESTTBL");
+    init_test_table(&kept, "TSTK", "uTESTTBL");
+    init_test_table(&dsdt, ACPI_DSDT_SIGNATURE, "uDSDTDNY");
+
+    entries[0] = (uintptr_t)&denied;
+    entries[1] = (uintptr_t)&kept;
+    init_root_table(xsdt, ACPI_XSDT_SIGNATURE, entries, 2, 8);
+
+    uacpi_state_reset();
+
+    st = uacpi_set_table_installation_handler(deny_test_tables);
+    ensure_ok_status(st);
+
+    st = init_tables_from_rsdp(0, (uintptr_t)xsdt);
+    ensure_ok_status(st);
+
+    find_one_table("TSTK");
+    ensure_not_found(uacpi_table_find_by_signature("TSTD", &tbl));
+
+    init_test_fadt(&fadt);
+    fadt.x_dsdt = (uintptr_t)&dsdt;
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    ensure_ok_status(st);
+
+    memset(&id, 0, sizeof(id));
+    memcpy(id.signature.text, ACPI_DSDT_SIGNATURE, sizeof(id.signature));
+    memcpy(id.oem_table_id, "uDSDTDNY", sizeof(id.oem_table_id));
+    ensure_not_found(uacpi_table_find(&id, &tbl));
+}
+
+static uacpi_u64 g_override_address;
+
+static uacpi_table_installation_disposition override_test_table(
+    struct acpi_sdt_hdr *hdr, uacpi_u64 *out_override_address
+)
+{
+    if (strncmp(hdr->signature, "TSTO", 4) != 0)
+        return UACPI_TABLE_INSTALLATION_DISPOSITION_ALLOW;
+
+    *out_override_address = g_override_address;
+    return UACPI_TABLE_INSTALLATION_DISPOSITION_PHYSICAL_OVERRIDE;
+}
+
+static uacpi_status install_overridden_table(uacpi_u64 override_address)
+{
+    static struct acpi_sdt_hdr original;
+    static uacpi_u64 xsdt[8];
+    uacpi_u64 entry;
+    uacpi_status st;
+
+    init_test_table(&original, "TSTO", "uTESTTBL");
+
+    entry = (uintptr_t)&original;
+    init_root_table(xsdt, ACPI_XSDT_SIGNATURE, &entry, 1, 8);
+
+    uacpi_state_reset();
+    g_override_address = override_address;
+
+    st = uacpi_set_table_installation_handler(override_test_table);
+    ensure_ok_status(st);
+
+    return init_tables_from_rsdp(0, (uintptr_t)xsdt);
+}
+
+static void test_failed_table_override(void)
+{
+    uacpi_status st;
+
+    st = install_overridden_table(UNMAPPABLE_ADDRESS);
+    if (st != UACPI_STATUS_MAPPING_FAILED)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+}
+
 static struct {
     const char *name;
     void (*func)(void);
@@ -697,6 +857,8 @@ static struct {
     { "fadt-with-unmappable-dsdt", test_fadt_with_unmappable_dsdt },
     { "fadt-invalid-register-widths", test_fadt_invalid_register_widths },
     { "unprintable-table-ids", test_unprintable_table_ids },
+    { "denied-firmware-tables", test_denied_firmware_tables },
+    { "failed-table-override", test_failed_table_override },
 };
 
 static arg_spec_t BUILTIN_ARG = ARG_PARAM(

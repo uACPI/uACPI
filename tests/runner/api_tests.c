@@ -1907,6 +1907,15 @@ void test_bad_checksum_tables(void)
     st = uacpi_table_unref(&tbl);
     ensure_ok_status(st);
 
+    st = uacpi_table_install_physical(
+        (uacpi_phys_addr)(uintptr_t)&bad_table, &tbl
+    );
+    if (st != UACPI_STATUS_BAD_CHECKSUM)
+        error(
+            "installed a table with a bad checksum: %s",
+            uacpi_status_to_string(st)
+        );
+
     g_expect_virtual_addresses = false;
 }
 
