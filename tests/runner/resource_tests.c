@@ -2514,6 +2514,29 @@ TEST_CASE_REENCODED(
     }
 )
 
+TEST_CASE_AML(
+    ClockInputSourceOfOddLength,
+    {
+        0x93, 0x1B, 0x00, 0x01, 0x01, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x5E, 0x5E, 0x50,
+        0x41, 0x54, 0x48, 0x2E, 0x58, 0x58, 0x58, 0x58,
+        0x2E, 0x59, 0x59, 0x59, 0x59, 0x00,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    ClockInputSourceOfOddLength,
+    {
+        0x93, 0x1B, 0x00, 0x01, 0x01, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x5E, 0x5E, 0x50,
+        0x41, 0x54, 0x48, 0x2E, 0x58, 0x58, 0x58, 0x58,
+        0x2E, 0x59, 0x59, 0x59, 0x59, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
 struct reencode_test_case {
     const char *name;
     uint8_t *aml_bytes;
@@ -2536,6 +2559,7 @@ static const struct reencode_test_case reencode_test_cases[] = {
     REENCODE_TEST_CASE(GpioIntPaddedPinTable),
     REENCODE_TEST_CASE(PinGroupFunctionPaddedLabel),
     REENCODE_TEST_CASE(GpioIntTrailingBytesAfterVendorData),
+    REENCODE_TEST_CASE(ClockInputSourceOfOddLength),
 };
 
 static void run_reencode_resource_tests(void)
@@ -2543,6 +2567,7 @@ static void run_reencode_resource_tests(void)
     const struct reencode_test_case *test;
     uacpi_data_view aml_buffer;
     uacpi_resources *resources;
+    uacpi_resource *resource;
     uacpi_object *resource_template;
     uacpi_status ret;
     size_t i;
@@ -2553,6 +2578,10 @@ static void run_reencode_resource_tests(void)
 
         aml_buffer.bytes = test->aml_bytes;
         aml_buffer.length = test->num_aml_bytes;
+
+        ret = uacpi_get_resource_from_buffer(aml_buffer, &resource);
+        ensure_ok_status(ret);
+        uacpi_free_resource(resource);
 
         ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
         ensure_ok_status(ret);
