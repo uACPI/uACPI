@@ -578,11 +578,10 @@ static void do_unmap(void *addr, uacpi_size len)
     );
     mapping = HASH_TABLE_FIND(&phys_location->mappings, len, mapping_t, node);
     if (!mapping) {
-        printf(
-            "WARN: cannot identify mapping virt=%p phys=0x%016" PRIX64 " with "
-            "size %zu\n", addr, phys_location->node.key, len
+        error(
+            "unmap of virt=%p phys=0x%016" PRIX64 " with size %zu doesn't "
+            "match how it was mapped", addr, phys_location->node.key, len
         );
-        return;
     }
 
     HASH_TABLE_REMOVE(&phys_location->mappings, mapping, mapping_t, node);
