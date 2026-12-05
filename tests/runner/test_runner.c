@@ -51,6 +51,9 @@ static const struct api_test {
     { "check-global-lock-nesting", test_global_lock_nesting, 0 },
     { "check-opregion-concurrency", test_opregion_concurrency, 0 },
     { "check-reg-opregions", test_reg_opregions, API_TEST_NO_EC_HANDLER },
+#ifdef UACPI_PHYS_ADDR_IS_32BITS
+    { "check-mappings-above-4gib", test_mappings_above_4gib, 0 },
+#endif
 #ifdef UACPI_NAMESPACE_NODE_USER_DATA
     {
         "check-namespace-node-user-data",

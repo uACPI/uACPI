@@ -399,6 +399,17 @@ static inline void ensure_ok_status(uacpi_status st)
     error("uACPI error: %s", uacpi_status_to_string(st));
 }
 
+static inline void ensure_status(uacpi_status st, uacpi_status expected)
+{
+    if (st == expected)
+        return;
+
+    error(
+        "unexpected status: %s (expected %s)", uacpi_status_to_string(st),
+        uacpi_status_to_string(expected)
+    );
+}
+
 static inline const char *uacpi_log_level_to_string(uacpi_log_level lvl)
 {
     switch (lvl) {
