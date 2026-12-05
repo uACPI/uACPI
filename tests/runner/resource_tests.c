@@ -2807,6 +2807,11 @@ static void run_native_resource_tests(void)
 
         AML_END_TAG,
     };
+    static const uint8_t irq_bad_polarity_aml[] = {
+        0x23, 0x20, 0x00, 0x00,
+
+        AML_END_TAG,
+    };
     uacpi_resource *resource;
     uacpi_resource_gpio_connection *gpio;
     uacpi_resource_i2c_connection *i2c;
@@ -2854,6 +2859,14 @@ static void run_native_resource_tests(void)
     irq->num_irqs = 1;
     irq->irqs[0] = 5;
     expect_native_encodes("IrqWakeCapable", resource, irq_aml, sizeof(irq_aml));
+
+    irq->triggering = UACPI_TRIGGERING_LEVEL;
+    irq->polarity = UACPI_POLARITY_ACTIVE_BOTH;
+    irq->wake_capability = UACPI_NOT_WAKE_CAPABLE;
+    expect_native_encodes(
+        "IrqUnencodablePolarity", resource, irq_bad_polarity_aml,
+        sizeof(irq_bad_polarity_aml)
+    );
 
     free(resource);
 }
