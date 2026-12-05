@@ -101,6 +101,7 @@ void uacpi_make_printable_table_header(
     make_printable(out_hdr->signature, sizeof(out_hdr->signature));
     make_printable(out_hdr->oemid, sizeof(out_hdr->oemid));
     make_printable(out_hdr->oem_table_id, sizeof(out_hdr->oem_table_id));
+    make_printable(out_hdr->creator_id, sizeof(out_hdr->creator_id));
 }
 
 static void dump_table_header(
@@ -135,9 +136,12 @@ static void dump_table_header(
 
     uacpi_make_printable_table_header(sdt, &printable_hdr);
     uacpi_info(
-        "%.4s 0x%016"UACPI_PRIX64" %08X v%02X (%6.6s %8.8s)",
+        "%.4s 0x%016"UACPI_PRIX64" %08X v%02X "
+        "(%6.6s %8.8s %08X %4.4s %08X)",
         printable_hdr.signature, UACPI_FMT64(phys_addr), sdt->length,
-        sdt->revision, printable_hdr.oemid, printable_hdr.oem_table_id
+        sdt->revision, printable_hdr.oemid, printable_hdr.oem_table_id,
+        printable_hdr.oem_revision, printable_hdr.creator_id,
+        printable_hdr.creator_revision
     );
 }
 
