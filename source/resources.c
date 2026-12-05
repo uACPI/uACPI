@@ -927,8 +927,8 @@ convert_pin_group_function[] = {
        NATIVE_F(pin_group_function, sharing), IMM(0)),
     OP(BIT_FIELD_1, AML_F(pin_group_function, flags),
        NATIVE_F(pin_group_function, direction), IMM(1)),
-    OP(FIELD_16, AML_F(pin_group_function, function),
-       NATIVE_F(pin_group_function, function)),
+    OP(FIELD_16, AML_F(pin_group_function, function_number),
+       NATIVE_F(pin_group_function, function_number)),
     DECODE_PIN_GROUP_RES_SOURCES(function),
     END(),
 };

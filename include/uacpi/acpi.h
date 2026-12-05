@@ -1549,7 +1549,7 @@ UACPI_PACKED(struct acpi_resource_pin_group_function {
     struct acpi_large_item common;
     uacpi_u8 revision_id;
     uacpi_u16 flags;
-    uacpi_u16 function;
+    uacpi_u16 function_number;
     uacpi_u8 source_index;
     uacpi_u16 source_offset;
     uacpi_u16 source_label_offset;
