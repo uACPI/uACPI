@@ -30,6 +30,7 @@
 #define ACPI_DMAR_SIGNATURE "DMAR"
 #define ACPI_WAET_SIGNATURE "WAET"
 #define ACPI_HMAT_SIGNATURE "HMAT"
+#define ACPI_PCDP_SIGNATURE "HCDP"
 
 #define ACPI_AS_ID_SYS_MEM       0x00
 #define ACPI_AS_ID_SYS_IO        0x01
@@ -1835,3 +1836,186 @@ UACPI_PACKED(struct acpi_hmat_cache {
     uacpi_u16 smbios_handles[];
 })
 UACPI_EXPECT_SIZEOF(struct acpi_hmat_cache, 32);
+
+// acpi_pcdp_uart->type, acpi_pcdp_device->type
+#define ACPI_PCDP_TYPE_FUNCTION_MASK 0x07
+#define ACPI_PCDP_TYPE_TECHNOLOGY_MASK 0x78
+#define ACPI_PCDP_TYPE_VENDOR_SPECIFIC (1 << 7)
+
+#define ACPI_PCDP_FUNCTION_CONSOLE 0x00
+#define ACPI_PCDP_FUNCTION_DEBUG_PORT 0x01
+#define ACPI_PCDP_FUNCTION_CONSOLE_OUTPUT 0x02
+#define ACPI_PCDP_FUNCTION_CONSOLE_INPUT 0x03
+
+#define ACPI_PCDP_TECHNOLOGY_UART 0x00
+#define ACPI_PCDP_TECHNOLOGY_VGA 0x08
+
+enum acpi_pcdp_entry_type {
+    ACPI_PCDP_ENTRY_TYPE_UART_CONSOLE =
+        ACPI_PCDP_TECHNOLOGY_UART | ACPI_PCDP_FUNCTION_CONSOLE,
+    ACPI_PCDP_ENTRY_TYPE_UART_DEBUG_PORT =
+        ACPI_PCDP_TECHNOLOGY_UART | ACPI_PCDP_FUNCTION_DEBUG_PORT,
+    ACPI_PCDP_ENTRY_TYPE_VGA_CONSOLE_OUTPUT =
+        ACPI_PCDP_TECHNOLOGY_VGA | ACPI_PCDP_FUNCTION_CONSOLE_OUTPUT,
+};
+
+// acpi_pcdp_uart->parity
+enum acpi_pcdp_parity {
+    ACPI_PCDP_PARITY_DEFAULT = 0x00, // revision < 3 only
+    ACPI_PCDP_PARITY_NONE = 0x01,
+    ACPI_PCDP_PARITY_EVEN = 0x02,
+    ACPI_PCDP_PARITY_ODD = 0x03,
+    ACPI_PCDP_PARITY_MARK = 0x04,
+    ACPI_PCDP_PARITY_SPACE = 0x05,
+};
+
+// acpi_pcdp_uart->stop_bits
+enum acpi_pcdp_stop_bits {
+    ACPI_PCDP_STOP_BITS_DEFAULT = 0x00, // revision < 3 only
+    ACPI_PCDP_STOP_BITS_1 = 0x01,
+    ACPI_PCDP_STOP_BITS_1_5 = 0x02,
+    ACPI_PCDP_STOP_BITS_2 = 0x03,
+};
+
+// pci.device, pci.function
+#define ACPI_PCDP_PCI_DEVICE_MASK 0x1F
+#define ACPI_PCDP_PCI_FUNCTION_MASK 0x07
+
+// acpi_pcdp_uart->flags (revision >= 3 only)
+#define ACPI_PCDP_UART_INTERRUPT_EDGE (1 << 0)
+#define ACPI_PCDP_UART_INTERRUPT_ACTIVE_LOW (1 << 1)
+#define ACPI_PCDP_UART_PRIMARY_CONSOLE (1 << 2)
+
+// For revision < 3 these two flags live in the upper bits of pci.function
+#define ACPI_PCDP_UART_INTERRUPT (1 << 6)
+#define ACPI_PCDP_UART_PCI (1 << 7)
+
+// Before revision 3, these flags leave 30 bits for a non-PCI UART's _UID
+#define ACPI_HCDP_UID_MASK 0x3FFFFFFF
+
+// acpi_pcdp_uart->efi_index, acpi_pcdp_device->efi_index
+#define ACPI_PCDP_EFI_INDEX_NO_EFI 0xFFFF
+#define ACPI_PCDP_EFI_INDEX_NOT_SUPPORTED 0xFFFE
+
+UACPI_PACKED(struct acpi_pcdp_uart {
+    uacpi_u8 type;
+    uacpi_u8 data_bits;
+    uacpi_u8 parity;
+    uacpi_u8 stop_bits;
+
+    union {
+        struct {
+            uacpi_u8 segment;
+            uacpi_u8 bus;
+            uacpi_u8 device;
+            uacpi_u8 function;
+        } pci;
+        uacpi_u32 acpi_uid;
+    };
+
+    uacpi_u64 baud_rate;
+    struct acpi_gas base_address;
+
+    union {
+        struct {
+            uacpi_u16 device_id;
+            uacpi_u16 vendor_id;
+        } pci_id;
+        uacpi_u32 acpi_hid;
+    };
+
+    uacpi_u32 gsi;
+    uacpi_u32 pseudo_clock_rate;
+    uacpi_u8 pci_interface;
+
+    // revision >= 3
+    uacpi_u8 flags;
+    uacpi_u16 efi_index;
+    uacpi_u32 rsvd;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcdp_uart, 48);
+
+/*
+ * Firmware publishes the PCDP in the EFI configuration table. Some systems
+ * also list it in the RSDT or XSDT.
+ */
+UACPI_PACKED(struct acpi_pcdp {
+    struct acpi_sdt_hdr hdr;
+    uacpi_u32 num_uart_entries;
+    struct acpi_pcdp_uart uart_entries[];
+    // for revision >= 3 more acpi_pcdp_device entries follow
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcdp, 40);
+
+// acpi_pcdp_device->flags
+#define ACPI_PCDP_DEVICE_PRIMARY_CONSOLE (1 << 0)
+
+UACPI_PACKED(struct acpi_pcdp_device {
+    uacpi_u8 type;
+    uacpi_u8 flags;
+    uacpi_u16 length;
+    uacpi_u16 efi_index;
+
+    /**
+     * Variable length fields below:
+     *    struct acpi_pcdp_{acpi,pci}_interconnect interconnects[];
+     *    struct acpi_pcdp_vga_device vga;
+     *      if ->type == ACPI_PCDP_ENTRY_TYPE_VGA_CONSOLE_OUTPUT
+     */
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcdp_device, 6);
+
+// acpi_pcdp_*_interconnect->type
+enum acpi_pcdp_interconnect_type {
+    ACPI_PCDP_INTERCONNECT_TYPE_ACPI = 0,
+    ACPI_PCDP_INTERCONNECT_TYPE_PCI = 1,
+};
+
+// acpi_pcdp_*_interconnect->flags
+#define ACPI_PCDP_INTERCONNECT_INTERRUPT_EDGE (1 << 0)
+#define ACPI_PCDP_INTERCONNECT_INTERRUPT_ACTIVE_LOW (1 << 1)
+#define ACPI_PCDP_INTERCONNECT_SPARSE_TRANSLATION (1 << 3)
+#define ACPI_PCDP_INTERCONNECT_TYPE_TRANSLATION (1 << 4)
+#define ACPI_PCDP_INTERCONNECT_INTERRUPT (1 << 6)
+
+// acpi_pcdp_*_interconnect->translation_fields
+#define ACPI_PCDP_TRANSLATION_MMIO_VALID (1 << 0)
+#define ACPI_PCDP_TRANSLATION_IO_PORT_VALID (1 << 1)
+
+UACPI_PACKED(struct acpi_pcdp_acpi_interconnect {
+    uacpi_u8 type;
+    uacpi_u8 rsvd;
+    uacpi_u16 length;
+    uacpi_u32 uid;
+    uacpi_u32 hid;
+    uacpi_u32 gsi;
+    uacpi_u64 mmio_translation;
+    uacpi_u64 io_port_translation;
+    uacpi_u8 flags;
+    uacpi_u8 translation_fields;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcdp_acpi_interconnect, 34);
+
+UACPI_PACKED(struct acpi_pcdp_pci_interconnect {
+    uacpi_u8 type;
+    uacpi_u8 rsvd;
+    uacpi_u16 length;
+    uacpi_u8 segment;
+    uacpi_u8 bus;
+    uacpi_u8 device;
+    uacpi_u8 function;
+    uacpi_u16 device_id;
+    uacpi_u16 vendor_id;
+    uacpi_u32 gsi;
+    uacpi_u64 mmio_translation;
+    uacpi_u64 io_port_translation;
+    uacpi_u8 flags;
+    uacpi_u8 translation_fields;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcdp_pci_interconnect, 34);
+
+UACPI_PACKED(struct acpi_pcdp_vga_device {
+    uacpi_u8 num_descriptors;
+    struct acpi_resource_address64_extended descriptors[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcdp_vga_device, 1);
