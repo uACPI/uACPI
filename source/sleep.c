@@ -558,7 +558,10 @@ uacpi_status uacpi_wake_from_sleep_state(
 uacpi_status uacpi_reboot(void)
 {
     uacpi_status ret;
-    uacpi_handle pci_dev = UACPI_NULL, io_handle = UACPI_NULL;
+    uacpi_handle io_handle = UACPI_NULL;
+#ifndef UACPI_DISABLE_PCI
+    uacpi_handle pci_dev = UACPI_NULL;
+#endif
     struct acpi_fadt *fadt = &g_uacpi_rt_ctx.fadt;
     struct acpi_gas *reset_reg = &fadt->reset_reg;
 
@@ -577,7 +580,7 @@ uacpi_status uacpi_reboot(void)
          * For SystemIO we don't do any checking, and we ignore bit width
          * because that's what NT does.
          */
-        ret = uacpi_kernel_io_map(reset_reg->address, 1, &io_handle);
+        ret = uacpi_system_io_map(reset_reg->address, 1, &io_handle);
         if (uacpi_unlikely_error(ret))
             return ret;
 
@@ -586,6 +589,11 @@ uacpi_status uacpi_reboot(void)
     case UACPI_ADDRESS_SPACE_SYSTEM_MEMORY:
         ret = uacpi_write_register(UACPI_REGISTER_RESET, fadt->reset_value);
         break;
+#ifdef UACPI_DISABLE_PCI
+    case UACPI_ADDRESS_SPACE_PCI_CONFIG:
+        ret = UACPI_STATUS_COMPILED_OUT;
+        break;
+#else
     case UACPI_ADDRESS_SPACE_PCI_CONFIG: {
         uacpi_pci_address address = { 0 };
 
@@ -604,6 +612,7 @@ uacpi_status uacpi_reboot(void)
         );
         break;
     }
+#endif
     default:
         uacpi_warn(
             "unable to perform a reset: unsupported address space '%s' (%d)",
@@ -629,8 +638,10 @@ uacpi_status uacpi_reboot(void)
         ret = UACPI_STATUS_HARDWARE_TIMEOUT;
     }
 
+#ifndef UACPI_DISABLE_PCI
     if (pci_dev != UACPI_NULL)
         uacpi_kernel_pci_device_close(pci_dev);
+#endif
     if (io_handle != UACPI_NULL)
         uacpi_kernel_io_unmap(io_handle);
 

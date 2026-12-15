@@ -1,7 +1,13 @@
 #include "helpers.h"
+#include "os.h"
 #include "tests.h"
 #include <inttypes.h>
 #include <string.h>
+#include <uacpi/acpi.h>
+#include <uacpi/io.h>
+#include <uacpi/kernel_api.h>
+#include <uacpi/namespace.h>
+#include <uacpi/notify.h>
 #include <uacpi/opregion.h>
 #include <uacpi/resources.h>
 #include <uacpi/tables.h>
@@ -559,12 +565,39 @@ static uacpi_status uninstaller_handler(
     }
 }
 
+void test_gas_mappings(void)
+{
+    struct acpi_gas gas = { 0 };
+    uacpi_u64 value;
+    uacpi_status st;
+
+    gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_MEMORY;
+    gas.register_bit_offset = 4;
+    gas.register_bit_width = 8;
+    gas.access_size = 1;
+    gas.address = 0x10000;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_ok_status(st);
+    st = uacpi_gas_write(&gas, value);
+    ensure_ok_status(st);
+
+    gas.register_bit_offset = 0;
+    gas.register_bit_width = 24;
+    gas.address = 0x20000;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_ok_status(st);
+    st = uacpi_gas_write(&gas, value);
+    ensure_ok_status(st);
+}
+
 void test_address_spaces(void)
 {
     uacpi_status st;
     uacpi_object *arg;
     struct uninstaller_ctx self_ctx = { 0 };
-    struct uninstaller_ctx old_ctx = { 0 }, new_ctx = { 0 };
+    struct uninstaller_ctx old_ctx = { 0 }, new_ctx = { 0 }, taken_ctx = { 0 };
     uacpi_namespace_node *oem_device, *ipmi_device, *taken_device;
     uacpi_namespace_node *gpio_device;
     uacpi_u64 out_value;
@@ -716,6 +749,34 @@ void test_address_spaces(void)
     old_ctx.device = NULL;
     st = uacpi_uninstall_address_space_handler(
         uacpi_namespace_root(), UNINSTALLER_ADDRESS_SPACE, uninstaller_handler
+    );
+    ensure_ok_status(st);
+
+    taken_ctx.device = uacpi_namespace_root();
+
+    st = uacpi_install_address_space_handler(
+        uacpi_namespace_root(), UNINSTALLER_ADDRESS_SPACE,
+        uninstaller_handler, &taken_ctx
+    );
+    ensure_ok_status(st);
+
+    st = uacpi_eval_simple_integer(NULL, "\\OEM5.READ", &out_value);
+    ensure_ok_status(st);
+
+    st = uacpi_install_address_space_handler(
+        taken_device, UNINSTALLER_ADDRESS_SPACE, uninstaller_handler, &new_ctx
+    );
+    ensure_ok_status(st);
+    ensure_ok_status(taken_ctx.st);
+
+    st = uacpi_uninstall_address_space_handler(
+        uacpi_namespace_root(), UNINSTALLER_ADDRESS_SPACE, uninstaller_handler
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("a handler that uninstalled itself is still there");
+
+    st = uacpi_uninstall_address_space_handler(
+        taken_device, UNINSTALLER_ADDRESS_SPACE, uninstaller_handler
     );
     ensure_ok_status(st);
 
@@ -877,10 +938,71 @@ void test_address_spaces(void)
     uacpi_object_unref(arg);
 }
 
+struct gl_probe_ctx {
+    uacpi_u32 release_seq;
+    bool try_release;
+    uacpi_status acquire_st;
+    uacpi_status release_st;
+};
+
+static void gl_probe_thread(void *opaque)
+{
+    struct gl_probe_ctx *ctx = opaque;
+    uacpi_u32 seq = 0;
+
+    if (ctx->try_release)
+        ctx->release_st = uacpi_release_global_lock(ctx->release_seq);
+
+    ctx->acquire_st = uacpi_acquire_global_lock(0, &seq);
+    if (ctx->acquire_st == UACPI_STATUS_OK)
+        ensure_ok_status(uacpi_release_global_lock(seq));
+}
+
+static uacpi_status probe_global_lock_from_other_thread(
+    bool try_release, uacpi_u32 release_seq, uacpi_status *out_release_st
+)
+{
+    struct gl_probe_ctx ctx = { 0 };
+    thread_t thread;
+
+    ctx.try_release = try_release;
+    ctx.release_seq = release_seq;
+
+    thread_create(&thread, gl_probe_thread, &ctx);
+    thread_join(&thread);
+
+    if (out_release_st != NULL)
+        *out_release_st = ctx.release_st;
+
+    return ctx.acquire_st;
+}
+
+struct aml_mutex_probe_ctx {
+    uacpi_u64 acquired;
+};
+
+static void aml_mutex_probe_thread(void *opaque)
+{
+    struct aml_mutex_probe_ctx *ctx = opaque;
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MTRY", &ctx->acquired));
+}
+
+static bool probe_aml_mutex_from_other_thread(void)
+{
+    struct aml_mutex_probe_ctx ctx = { 0 };
+    thread_t thread;
+
+    thread_create(&thread, aml_mutex_probe_thread, &ctx);
+    thread_join(&thread);
+
+    return ctx.acquired != 0;
+}
+
 void test_global_lock(void)
 {
-    uacpi_status st;
-    uacpi_u32 seq, next_seq;
+    uacpi_status st, rel_st;
+    uacpi_u32 seq, seq2, seq3, next_seq;
 
     st = uacpi_acquire_global_lock(0xFFFF, &seq);
     ensure_ok_status(st);
@@ -905,6 +1027,846 @@ void test_global_lock(void)
 
     st = uacpi_release_global_lock(next_seq);
     ensure_ok_status(st);
+
+    // Nested public acquires on the same thread reuse the same sequence number
+    st = uacpi_acquire_global_lock(0xFFFF, &seq);
+    ensure_ok_status(st);
+    st = uacpi_acquire_global_lock(0, &seq2);
+    ensure_ok_status(st);
+    st = uacpi_acquire_global_lock(0, &seq3);
+    ensure_ok_status(st);
+
+    if (seq2 != seq || seq3 != seq)
+        error("nested global lock acquires returned different sequence numbers");
+
+    st = uacpi_release_global_lock(seq);
+    ensure_ok_status(st);
+    st = uacpi_release_global_lock(seq2);
+    ensure_ok_status(st);
+    st = uacpi_release_global_lock(seq3);
+    ensure_ok_status(st);
+
+    st = uacpi_release_global_lock(seq);
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("released nested global lock too many times");
+
+    // Verify ownership & cross-thread behavior with threads active
+    work_threads_start();
+
+    st = uacpi_acquire_global_lock(0xFFFF, &seq);
+    ensure_ok_status(st);
+    st = uacpi_acquire_global_lock(0, &seq2);
+    ensure_ok_status(st);
+
+    // Non-owner thread must neither release nor acquire the lock
+    rel_st = UACPI_STATUS_OK;
+    st = probe_global_lock_from_other_thread(true, seq, &rel_st);
+    if (rel_st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("non-owner thread released the global lock");
+    if (st != UACPI_STATUS_TIMEOUT)
+        error("other thread acquired held global lock");
+
+    // Releasing one level must still keep the lock held
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    st = probe_global_lock_from_other_thread(false, 0, NULL);
+    if (st != UACPI_STATUS_TIMEOUT)
+        error("global lock released before outermost public release");
+
+    // Outermost release makes it available again
+    ensure_ok_status(uacpi_release_global_lock(seq2));
+    st = probe_global_lock_from_other_thread(false, 0, NULL);
+    ensure_ok_status(st);
+
+    work_threads_stop();
+}
+
+struct glk_ec_ctx {
+    bool try_extra_release;
+    bool saw_access;
+};
+
+static uacpi_status glk_ec_handler(uacpi_region_op op, uacpi_handle op_data)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ:
+    case UACPI_REGION_OP_WRITE: {
+        uacpi_region_rw_data *rw = op_data;
+        struct glk_ec_ctx *ctx = rw->handler_context;
+        uacpi_status st;
+        uacpi_u32 seq;
+
+        // Honor _GLK = 1 by acquiring the global lock around every EC access
+        st = uacpi_acquire_global_lock(0xFFFF, &seq);
+        if (st != UACPI_STATUS_OK)
+            return st;
+
+        // Another thread must see the global lock as held
+        if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+            UACPI_STATUS_TIMEOUT)
+            error("global lock was not held inside EC handler");
+
+        if (op == UACPI_REGION_OP_READ)
+            rw->value = 0x5A;
+
+        st = uacpi_release_global_lock(seq);
+        if (st != UACPI_STATUS_OK)
+            return st;
+
+        /*
+         * If AML holds the global lock around this access, an extra release
+         * from the public API must fail and leave AML's hold intact.
+         */
+        if (ctx->try_extra_release) {
+            if (uacpi_release_global_lock(seq) != UACPI_STATUS_INVALID_ARGUMENT)
+                error("extra public release stole AML's global lock hold");
+
+            if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+                UACPI_STATUS_TIMEOUT)
+                error("AML's global lock hold was dropped by extra release");
+        }
+
+        ctx->saw_access = true;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static uacpi_status nested_mutex_oem_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+        uacpi_u64 val = 0;
+
+        /*
+         * Inner execution_context acquiring & releasing MUT0 already held by
+         * MOUT
+         */
+        ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MIN1", &val));
+        if (!val)
+            error("MIN1 failed to acquire already-owned MUT0");
+
+        if (probe_aml_mutex_from_other_thread())
+            error("MIN1 dropped outer MOUT's hold on MUT0");
+
+        // Inner execution_context leaking MUT0 must only unwind its own holds
+        ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MIN2", &val));
+        if (!val)
+            error("MIN2 failed to acquire already-owned MUT0");
+
+        if (probe_aml_mutex_from_other_thread())
+            error("MIN2 teardown dropped outer MOUT's hold on MUT0");
+
+        rw->value = 0xA5;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+void test_global_lock_nesting(void)
+{
+    uacpi_namespace_node *ec_dev;
+    struct glk_ec_ctx ec_ctx = { 0 };
+    uacpi_status st;
+    uacpi_u64 val = 0;
+    uacpi_u32 seq;
+
+    work_threads_start();
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\EC0", &ec_dev));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        glk_ec_handler, &ec_ctx
+    ));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        uacpi_namespace_root(), (uacpi_address_space)0x82,
+        nested_mutex_oem_handler, UACPI_NULL
+    ));
+
+    // 1. AML Lock field -> EC handler acquires/releases global lock
+    ec_ctx.try_extra_release = true;
+    ec_ctx.saw_access = false;
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RLCK", &val));
+    if (!ec_ctx.saw_access || val != 0x5A)
+        error("Lock field EC read returned unexpected result");
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 2. AML Acquire(\_GL) -> NoLock EC field -> EC handler acquires/releases
+    ec_ctx.try_extra_release = true;
+    ec_ctx.saw_access = false;
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RGLK", &val));
+    if (!ec_ctx.saw_access || val != 0x5A)
+        error("Acquire(\\_GL) + NoLock EC read returned unexpected result");
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 3. Public acquire -> AML Lock field -> EC handler acquires/releases
+    ec_ctx.try_extra_release = false;
+    ec_ctx.saw_access = false;
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RLCK", &val));
+    if (!ec_ctx.saw_access || val != 0x5A)
+        error("public acquire + Lock field EC read returned unexpected result");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("global lock was dropped while outer public acquire was still held");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    /*
+     * 4. Public acquire -> AML Acquire(\_GL) + Release(\_GL) must not leak
+     * depth
+     */
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\ACRL", &val));
+    if (!val)
+        error("ACRL failed to acquire \\_GL under outer public acquire");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("ACRL dropped outer public global lock hold");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    st = probe_global_lock_from_other_thread(false, 0, NULL);
+    if (st != UACPI_STATUS_OK)
+        error("ACRL leaked global lock depth (probe returned %s)",
+              uacpi_status_to_string(st));
+
+    /*
+     * 5. Public acquire -> AML leaks Acquire(\_GL) x2, teardown unwinds only
+     * AML
+     */
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\LEAK", &val));
+    if (!val)
+        error("LEAK failed to acquire \\_GL under outer public acquire");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("LEAK teardown dropped outer public global lock hold");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 6. Public acquire -> unpaired AML Release(\_GL) must not drop outer hold
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\UREL", &val));
+    if (!val)
+        error("UREL failed");
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("unpaired AML Release(\\_GL) dropped outer public global lock hold");
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    // 7. Nested uacpi_eval() acquiring/releasing/leaking a regular AML mutex
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\MOUT", &val));
+    if (val != 0xA5)
+        error("MOUT returned unexpected value %"PRIu64, val);
+    if (!probe_aml_mutex_from_other_thread())
+        error("MUT0 remained locked after nested uacpi_eval()");
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        uacpi_namespace_root(), (uacpi_address_space)0x82,
+        nested_mutex_oem_handler
+    ));
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        glk_ec_handler
+    ));
+
+    work_threads_stop();
+}
+
+#define DRAIN_ADDRESS_SPACE ((uacpi_address_space)0x83)
+
+struct ec_abba_ctx {
+    mutex_t lock;
+    condvar_t cv;
+    bool a_in_handler;
+    bool b_holding_gl;
+    uacpi_status a_eval_st;
+    uacpi_u64 a_val;
+};
+
+static bool pred_a_in_handler(void *opaque)
+{
+    struct ec_abba_ctx *ctx = opaque;
+    return ctx->a_in_handler;
+}
+
+static bool pred_b_holding_gl(void *opaque)
+{
+    struct ec_abba_ctx *ctx = opaque;
+    return ctx->b_holding_gl;
+}
+
+static uacpi_status ec_abba_handler(uacpi_region_op op, uacpi_handle op_data)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+        struct ec_abba_ctx *ctx = rw->handler_context;
+        uacpi_status st;
+        uacpi_u32 seq;
+
+        if (rw->offset == 0) {
+            mutex_lock(&ctx->lock);
+            ctx->a_in_handler = true;
+            condvar_broadcast(&ctx->cv);
+            condvar_wait(&ctx->cv, &ctx->lock, pred_b_holding_gl, ctx);
+            mutex_unlock(&ctx->lock);
+        }
+
+        st = uacpi_acquire_global_lock(0xFFFF, &seq);
+        if (st != UACPI_STATUS_OK)
+            return st;
+
+        rw->value = rw->offset == 0 ? 0x5A : 0x5B;
+
+        return uacpi_release_global_lock(seq);
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static void ec_abba_thread_a(void *opaque)
+{
+    struct ec_abba_ctx *ctx = opaque;
+
+    ctx->a_eval_st = uacpi_eval_simple_integer(
+        UACPI_NULL, "\\EC0.RNLK", &ctx->a_val
+    );
+}
+
+struct drain_test_ctx {
+    mutex_t lock;
+    condvar_t cv;
+
+    bool park_on_read;
+    bool park_on_attach;
+    bool kill_on_read;
+
+    bool in_callback;
+    bool release_callback;
+    bool callback_finished;
+    bool detached;
+    bool saw_detached_during_kill;
+
+    uacpi_namespace_node *uninstall_dev;
+    uacpi_status uninstall_st;
+    bool uninstall_done;
+    bool detached_before_uninstall_ret;
+
+    uacpi_status eval_st;
+    uacpi_u64 eval_val;
+    const char *eval_path;
+};
+
+static bool pred_in_callback(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+    return ctx->in_callback;
+}
+
+static bool pred_release_callback(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+    return ctx->release_callback;
+}
+
+static uacpi_status drain_test_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH: {
+        uacpi_region_attach_data *attach = op_data;
+        struct drain_test_ctx *ctx = attach->handler_context;
+
+        if (ctx->park_on_attach) {
+            mutex_lock(&ctx->lock);
+            ctx->in_callback = true;
+            condvar_broadcast(&ctx->cv);
+            condvar_wait(&ctx->cv, &ctx->lock, pred_release_callback, ctx);
+            ctx->callback_finished = true;
+            mutex_unlock(&ctx->lock);
+        }
+
+        return UACPI_STATUS_OK;
+    }
+    case UACPI_REGION_OP_DETACH: {
+        uacpi_region_detach_data *detach = op_data;
+        struct drain_test_ctx *ctx = detach->handler_context;
+
+        mutex_lock(&ctx->lock);
+        if ((ctx->park_on_read || ctx->park_on_attach || ctx->kill_on_read) &&
+            !ctx->callback_finished)
+            error("DETACH ran while an in-flight callback had not finished");
+        ctx->detached = true;
+        mutex_unlock(&ctx->lock);
+
+        return UACPI_STATUS_OK;
+    }
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+        struct drain_test_ctx *ctx = rw->handler_context;
+
+        if (ctx->park_on_read) {
+            mutex_lock(&ctx->lock);
+            ctx->in_callback = true;
+            condvar_broadcast(&ctx->cv);
+            condvar_wait(&ctx->cv, &ctx->lock, pred_release_callback, ctx);
+            ctx->callback_finished = true;
+            mutex_unlock(&ctx->lock);
+        } else if (ctx->kill_on_read) {
+            ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\DRN2.KILL"));
+
+            mutex_lock(&ctx->lock);
+            ctx->saw_detached_during_kill = ctx->detached;
+            ctx->callback_finished = true;
+            mutex_unlock(&ctx->lock);
+        }
+
+        rw->value = 0x33;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static void drain_eval_thread(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+
+    ctx->eval_st = uacpi_eval_simple_integer(
+        UACPI_NULL, ctx->eval_path, &ctx->eval_val
+    );
+}
+
+static void drain_uninstall_thread(void *opaque)
+{
+    struct drain_test_ctx *ctx = opaque;
+    uacpi_status st;
+
+    st = uacpi_uninstall_address_space_handler(
+        ctx->uninstall_dev, DRAIN_ADDRESS_SPACE, drain_test_handler
+    );
+
+    mutex_lock(&ctx->lock);
+    ctx->uninstall_st = st;
+    ctx->detached_before_uninstall_ret = ctx->detached;
+    ctx->uninstall_done = true;
+    mutex_unlock(&ctx->lock);
+}
+
+void test_opregion_concurrency(void)
+{
+    uacpi_namespace_node *ec_dev, *drn0_dev, *drn1_dev, *drn2_dev;
+    struct ec_abba_ctx abba = { 0 };
+    struct drain_test_ctx drain = { 0 };
+    thread_t thread_a, thread_b;
+    uacpi_u64 val = 0;
+    uacpi_u32 seq;
+
+    work_threads_start();
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\EC0", &ec_dev));
+    mutex_init(&abba.lock);
+    condvar_init(&abba.cv);
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        ec_abba_handler, &abba
+    ));
+
+    thread_create(&thread_a, ec_abba_thread_a, &abba);
+
+    mutex_lock(&abba.lock);
+    condvar_wait(&abba.cv, &abba.lock, pred_a_in_handler, &abba);
+    mutex_unlock(&abba.lock);
+
+    ensure_ok_status(uacpi_acquire_global_lock(0xFFFF, &seq));
+
+    mutex_lock(&abba.lock);
+    abba.b_holding_gl = true;
+    condvar_broadcast(&abba.cv);
+    mutex_unlock(&abba.lock);
+
+    millisecond_sleep(10);
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\EC0.RLCK", &val));
+    if (val != 0x5B)
+        error("Lock EC read returned unexpected value %"PRIu64, val);
+
+    ensure_ok_status(uacpi_release_global_lock(seq));
+    thread_join(&thread_a);
+
+    ensure_ok_status(abba.a_eval_st);
+    if (abba.a_val != 0x5A)
+        error("NoLock EC read returned unexpected value %"PRIu64, abba.a_val);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        ec_dev, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, ec_abba_handler
+    ));
+    condvar_free(&abba.cv);
+    mutex_free(&abba.lock);
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DRN0", &drn0_dev));
+    mutex_init(&drain.lock);
+    condvar_init(&drain.cv);
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        drn0_dev, DRAIN_ADDRESS_SPACE, drain_test_handler, &drain
+    ));
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\DRN0.READ", &val));
+
+    drain.park_on_read = true;
+    drain.eval_path = "\\DRN0.READ";
+    drain.uninstall_dev = drn0_dev;
+    thread_create(&thread_a, drain_eval_thread, &drain);
+
+    mutex_lock(&drain.lock);
+    condvar_wait(&drain.cv, &drain.lock, pred_in_callback, &drain);
+    mutex_unlock(&drain.lock);
+
+    thread_create(&thread_b, drain_uninstall_thread, &drain);
+    millisecond_sleep(20);
+
+    mutex_lock(&drain.lock);
+    if (drain.detached || drain.uninstall_done)
+        error("uninstall detached or returned while READ was still in flight");
+    drain.release_callback = true;
+    condvar_broadcast(&drain.cv);
+    mutex_unlock(&drain.lock);
+
+    thread_join(&thread_a);
+    thread_join(&thread_b);
+
+    ensure_ok_status(drain.eval_st);
+    ensure_ok_status(drain.uninstall_st);
+    if (!drain.detached || !drain.detached_before_uninstall_ret)
+        error("DETACH did not complete before uninstall returned");
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DRN1", &drn1_dev));
+    drain.park_on_read = false;
+    drain.park_on_attach = true;
+    drain.in_callback = false;
+    drain.release_callback = false;
+    drain.callback_finished = false;
+    drain.detached = false;
+    drain.uninstall_done = false;
+    drain.detached_before_uninstall_ret = false;
+    drain.eval_path = "\\DRN1.READ";
+    drain.uninstall_dev = drn1_dev;
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        drn1_dev, DRAIN_ADDRESS_SPACE, drain_test_handler, &drain
+    ));
+
+    thread_create(&thread_a, drain_eval_thread, &drain);
+
+    mutex_lock(&drain.lock);
+    condvar_wait(&drain.cv, &drain.lock, pred_in_callback, &drain);
+    mutex_unlock(&drain.lock);
+
+    thread_create(&thread_b, drain_uninstall_thread, &drain);
+    millisecond_sleep(20);
+
+    mutex_lock(&drain.lock);
+    if (drain.detached || drain.uninstall_done)
+        error("uninstall detached or returned while ATTACH was still in flight");
+    drain.release_callback = true;
+    condvar_broadcast(&drain.cv);
+    mutex_unlock(&drain.lock);
+
+    thread_join(&thread_a);
+    thread_join(&thread_b);
+
+    if (drain.eval_st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER after region detached mid-ATTACH, got %s",
+              uacpi_status_to_string(drain.eval_st));
+    ensure_ok_status(drain.uninstall_st);
+    if (!drain.detached || !drain.detached_before_uninstall_ret)
+        error("undo-DETACH did not complete before uninstall returned");
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DRN2", &drn2_dev));
+    drain.park_on_attach = false;
+    drain.kill_on_read = false;
+    drain.callback_finished = false;
+    drain.detached = false;
+    drain.saw_detached_during_kill = false;
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        drn2_dev, DRAIN_ADDRESS_SPACE, drain_test_handler, &drain
+    ));
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\DRN2.READ", &val));
+
+    drain.kill_on_read = true;
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\DRN2.READ", &val));
+    if (val != 0x33)
+        error("DRN2.READ returned unexpected value %"PRIu64, val);
+    if (drain.saw_detached_during_kill)
+        error("DETACH ran prematurely before READ returned");
+    if (!drain.detached)
+        error("deferred DETACH did not run after READ returned");
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        drn2_dev, DRAIN_ADDRESS_SPACE, drain_test_handler
+    ));
+
+    condvar_free(&drain.cv);
+    mutex_free(&drain.lock);
+    work_threads_stop();
+}
+
+static uacpi_status reg_opregions_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+    case UACPI_REGION_OP_WRITE:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+
+        rw->value = 0x42;
+        return UACPI_STATUS_OK;
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static void check_int_path(const char *path, uacpi_u64 expected)
+{
+    uacpi_u64 val = 0;
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, path, &val));
+    if (val != expected) {
+        error(
+            "%s: expected %"PRIu64", got %"PRIu64,
+            path, expected, val
+        );
+    }
+}
+
+void test_reg_opregions(void)
+{
+    uacpi_namespace_node *root, *sb, *ec0, *eco1, *dev1, *pwr0;
+    uacpi_namespace_node *orph, *oemd, *oemr, *gpo0, *alld;
+    uacpi_status st;
+    uacpi_u64 val = 0;
+
+    root = uacpi_namespace_root();
+    sb = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_SB);
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.EC0", &ec0));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.ECO1", &eco1));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.DEV1", &dev1));
+    ensure_ok_status(
+        uacpi_namespace_node_find(UACPI_NULL, "\\_SB.DEV1.PWR0", &pwr0)
+    );
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.ORPH", &orph));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.OEMD", &oemd));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.OEMR", &oemr));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.GPO0", &gpo0));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.ALLD", &alld));
+
+    st = uacpi_reg_opregions(
+        UACPI_NULL, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1
+    );
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT for NULL scope");
+
+    st = uacpi_reg_opregions(
+        root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 0
+    );
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT for max_depth == 0");
+
+    ensure_ok_status(
+        uacpi_reg_opregions(root, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY, 1)
+    );
+
+    st = uacpi_reg_opregions(
+        ec0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER before EC handler install");
+
+    st = uacpi_reg_opregions(
+        eco1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER for orphan EC before handler install");
+
+    check_int_path("\\_SB.EC0.CONS", 0);
+    check_int_path("\\_SB.ECO1.CONS", 0);
+
+    ensure_ok_status(uacpi_install_address_space_handler_no_reg(
+        root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+        reg_opregions_handler, UACPI_NULL
+    ));
+
+    check_int_path("\\RCON", 0);
+    check_int_path("\\_SB.SCON", 0);
+    check_int_path("\\_SB.EC0.CONS", 0);
+    check_int_path("\\_SB.EC0.SUB0.CONS", 0);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.CONS", 0);
+    check_int_path("\\_SB.ECO1.CONS", 0);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 0);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 0);
+    check_int_path("\\_SB.ORPH.CONS", 0);
+    check_int_path("\\_SB.ABSN.CONS", 0);
+    check_int_path("\\_SB.ABSN.CHLD.CONS", 0);
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\_SB.EC0.READ", &val));
+    if (val != 0x42)
+        error("EC read after no-reg install returned unexpected value %"PRIu64, val);
+
+    ensure_ok_status(uacpi_reg_opregions(
+        ec0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    ));
+    check_int_path("\\_SB.EC0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.CONS", 1);
+    check_int_path("\\RCON", 0);
+    check_int_path("\\_SB.SCON", 0);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+    check_int_path("\\_SB.ABSN.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(
+        ec0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    ));
+    check_int_path("\\_SB.EC0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.CONS", 1);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.CONS", 1);
+
+    ensure_ok_status(uacpi_reg_opregions(
+        eco1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, UACPI_MAX_DEPTH_ANY
+    ));
+    check_int_path("\\_SB.ECO1.CONS", 1);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\RCON", 1);
+    check_int_path("\\_SB.SCON", 0);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(sb, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.SCON", 1);
+    check_int_path("\\_SB.DEV1.CONS", 0);
+    check_int_path("\\_SB.ABSN.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(dev1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.DEV1.CONS", 1);
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 0);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(pwr0, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 1);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(dev1, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 2)
+    );
+    check_int_path("\\_SB.DEV1.CONS", 1);
+    check_int_path("\\_SB.DEV1.PWR0.CONS", 1);
+    check_int_path("\\_SB.DEV1.CHLD.CONS", 1);
+
+    ensure_ok_status(
+        uacpi_reg_opregions(orph, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 1)
+    );
+    check_int_path("\\_SB.ORPH.CONS", 1);
+
+    check_int_path("\\_SB.ABSN.CONS", 0);
+    check_int_path("\\_SB.ABSN.CHLD.CONS", 0);
+
+    ensure_ok_status(uacpi_install_address_space_handler_no_reg(
+        root, (uacpi_address_space)0x83, reg_opregions_handler, UACPI_NULL
+    ));
+    check_int_path("\\_SB.OEMD.CONS", 0);
+    check_int_path("\\_SB.OEMR.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(oemd, (uacpi_address_space)0x83, 1));
+    check_int_path("\\_SB.OEMD.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(oemr, (uacpi_address_space)0x83, 1));
+    check_int_path("\\_SB.OEMR.CONS", 1);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        root, (uacpi_address_space)0x83, reg_opregions_handler
+    ));
+    check_int_path("\\_SB.OEMR.DISS", 1);
+
+    st = uacpi_reg_opregions(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO, 1
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("expected NO_HANDLER before GPIO handler install");
+    check_int_path("\\_SB.GPO0.CONS", 0);
+
+    ensure_ok_status(uacpi_install_address_space_handler_no_reg(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO,
+        reg_opregions_handler, UACPI_NULL
+    ));
+    check_int_path("\\_SB.GPO0.CONS", 0);
+
+    ensure_ok_status(uacpi_reg_opregions(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO, 1
+    ));
+    check_int_path("\\_SB.GPO0.CONS", 1);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        gpo0, UACPI_ADDRESS_SPACE_GENERAL_PURPOSE_IO, reg_opregions_handler
+    ));
+
+    ensure_ok_status(
+        uacpi_reg_opregions(alld, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, 2)
+    );
+    check_int_path("\\_SB.ALLD.SUB0.ECO2.CONS", 0);
+
+    ensure_ok_status(
+        uacpi_reg_all_opregions(alld, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER)
+    );
+    check_int_path("\\_SB.ALLD.SUB0.ECO2.CONS", 1);
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        root, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, reg_opregions_handler
+    ));
+    check_int_path("\\RDIS", 1);
+    check_int_path("\\_SB.SDIS", 1);
+    check_int_path("\\_SB.EC0.DISS", 1);
+    check_int_path("\\_SB.EC0.SUB0.DISS", 1);
+    check_int_path("\\_SB.EC0.SUB0.SUB1.DISS", 1);
+    check_int_path("\\_SB.DEV1.DISS", 1);
+    check_int_path("\\_SB.DEV1.PWR0.DISS", 1);
+    check_int_path("\\_SB.DEV1.CHLD.DISS", 1);
+    check_int_path("\\_SB.ABSN.DISS", 0);
+    check_int_path("\\_SB.ABSN.CHLD.DISS", 0);
 }
 
 void test_bad_checksum_tables(void)
@@ -945,5 +1907,244 @@ void test_bad_checksum_tables(void)
     st = uacpi_table_unref(&tbl);
     ensure_ok_status(st);
 
+    st = uacpi_table_install_physical(
+        (uacpi_phys_addr)(uintptr_t)&bad_table, &tbl
+    );
+    if (st != UACPI_STATUS_BAD_CHECKSUM)
+        error(
+            "installed a table with a bad checksum: %s",
+            uacpi_status_to_string(st)
+        );
+
     g_expect_virtual_addresses = false;
 }
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+static char user_data_key_a, user_data_key_b;
+
+struct notified_node_attach {
+    uacpi_bool called;
+    uacpi_status status;
+};
+
+static uacpi_status attach_to_notified_node(
+    uacpi_handle ctx, uacpi_namespace_node *node, uacpi_u64 value
+)
+{
+    struct notified_node_attach *attach = ctx;
+
+    UACPI_UNUSED(value);
+
+    attach->status = uacpi_namespace_node_attach_user_data(
+        node, &user_data_key_a, UACPI_NULL
+    );
+    attach->called = UACPI_TRUE;
+    return UACPI_STATUS_OK;
+}
+
+static void expect_user_data(
+    uacpi_namespace_node *node, const void *key, void *expected
+)
+{
+    void *value = UACPI_NULL;
+
+    ensure_ok_status(uacpi_namespace_node_get_user_data(node, key, &value));
+    if (value != expected)
+        error("user data is %p, expected %p", value, expected);
+}
+
+static void expect_no_user_data(uacpi_namespace_node *node, const void *key)
+{
+    uacpi_status st;
+    void *value;
+
+    st = uacpi_namespace_node_get_user_data(node, key, &value);
+    if (st != UACPI_STATUS_NOT_FOUND)
+        error("expected NOT_FOUND, got %s", uacpi_status_to_string(st));
+}
+
+void test_namespace_node_user_data(void)
+{
+    uacpi_namespace_node *root, *dev0;
+    struct notified_node_attach attach = { 0 };
+    int value_a, value_b;
+    uacpi_status st;
+
+    root = uacpi_namespace_root();
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DEV0", &dev0));
+
+    expect_no_user_data(dev0, &user_data_key_a);
+
+    ensure_ok_status(
+        uacpi_namespace_node_attach_user_data(dev0, &user_data_key_a, &value_a)
+    );
+    st = uacpi_namespace_node_attach_user_data(
+        dev0, &user_data_key_a, &value_b
+    );
+    if (st != UACPI_STATUS_ALREADY_EXISTS)
+        error("expected ALREADY_EXISTS, got %s", uacpi_status_to_string(st));
+
+    ensure_ok_status(
+        uacpi_namespace_node_attach_user_data(
+            dev0, &user_data_key_b, UACPI_NULL
+        )
+    );
+    expect_user_data(dev0, &user_data_key_a, &value_a);
+    expect_user_data(dev0, &user_data_key_b, UACPI_NULL);
+    expect_no_user_data(root, &user_data_key_a);
+
+    ensure_ok_status(
+        uacpi_namespace_node_detach_user_data(dev0, &user_data_key_a)
+    );
+    expect_no_user_data(dev0, &user_data_key_a);
+    expect_user_data(dev0, &user_data_key_b, UACPI_NULL);
+
+    st = uacpi_namespace_node_detach_user_data(dev0, &user_data_key_a);
+    if (st != UACPI_STATUS_NOT_FOUND)
+        error("expected NOT_FOUND, got %s", uacpi_status_to_string(st));
+
+    st = uacpi_namespace_node_attach_user_data(dev0, UACPI_NULL, &value_a);
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT, got %s", uacpi_status_to_string(st));
+
+    st = uacpi_namespace_node_get_user_data(dev0, &user_data_key_b, UACPI_NULL);
+    if (st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("expected INVALID_ARGUMENT, got %s", uacpi_status_to_string(st));
+
+    ensure_ok_status(
+        uacpi_install_notify_handler(root, attach_to_notified_node, &attach)
+    );
+
+    work_threads_start();
+
+    ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\LOCL"));
+    ensure_ok_status(uacpi_kernel_wait_for_work_completion());
+
+    if (!attach.called)
+        error("the notify handler was never called");
+    if (attach.status != UACPI_STATUS_DENIED) {
+        error(
+            "attach to a temporary node returned %s, expected DENIED",
+            uacpi_status_to_string(attach.status)
+        );
+    }
+
+    ensure_ok_status(
+        uacpi_uninstall_notify_handler(root, attach_to_notified_node)
+    );
+}
+#endif
+
+#ifdef UACPI_PHYS_ADDR_IS_32BITS
+static uacpi_u64 g_handler_address;
+
+static uacpi_status record_address_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    uacpi_region_rw_data *data = op_data;
+
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ:
+        g_handler_address = data->address;
+        data->value = 0;
+        return UACPI_STATUS_OK;
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+void test_mappings_above_4gib(void)
+{
+    struct acpi_gas gas = { 0 };
+    uacpi_namespace_node *hmem;
+    uacpi_u64 value;
+    uacpi_status st;
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RMHI", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RIHI", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\LDHI", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_MEMORY;
+    gas.register_bit_width = 8;
+    gas.access_size = 1;
+    gas.address = (1ull << 32) | 0x10000;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    gas.address = (1ull << 32) | 0x900;
+
+    st = uacpi_gas_read(&gas, &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_namespace_node_find(UACPI_NULL, "\\HMEM", &hmem);
+    ensure_ok_status(st);
+
+    st = uacpi_install_address_space_handler(
+        hmem, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY, record_address_handler,
+        UACPI_NULL
+    );
+    ensure_ok_status(st);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RHRF", &value);
+    ensure_ok_status(st);
+
+    if (g_handler_address != 0x100030004) {
+        error(
+            "handler got address 0x%016"PRIX64", expected 0x100030004",
+            g_handler_address
+        );
+    }
+
+    st = uacpi_uninstall_address_space_handler(
+        hmem, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY, record_address_handler
+    );
+    ensure_ok_status(st);
+}
+#endif
+
+#if UACPI_POINTER_SIZE == 4
+static uacpi_status attach_only_handler(uacpi_region_op op, uacpi_handle data)
+{
+    UACPI_UNUSED(data);
+
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+void test_regions_of_4gib_or_more(void)
+{
+    uacpi_u64 value;
+    uacpi_status st;
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RMBG", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RIBG", &value);
+    ensure_status(st, UACPI_STATUS_MAPPING_FAILED);
+
+    st = uacpi_install_address_space_handler(
+        uacpi_namespace_root(), UACPI_ADDRESS_SPACE_PCC, attach_only_handler,
+        UACPI_NULL
+    );
+    ensure_ok_status(st);
+
+    st = uacpi_eval_simple_integer(UACPI_NULL, "\\RPBG", &value);
+    ensure_status(st, UACPI_STATUS_OUT_OF_MEMORY);
+}
+#endif

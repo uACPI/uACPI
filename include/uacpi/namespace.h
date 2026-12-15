@@ -179,6 +179,18 @@ const uacpi_char *uacpi_namespace_node_generate_absolute_path(
 );
 void uacpi_free_absolute_path(const uacpi_char *path);
 
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+uacpi_status uacpi_namespace_node_attach_user_data(
+    uacpi_namespace_node *node, const void *key, void *value
+);
+uacpi_status uacpi_namespace_node_get_user_data(
+    const uacpi_namespace_node *node, const void *key, void **out_value
+);
+uacpi_status uacpi_namespace_node_detach_user_data(
+    uacpi_namespace_node *node, const void *key
+);
+#endif
+
 #endif // !UACPI_BAREBONES_MODE
 
 #ifdef __cplusplus

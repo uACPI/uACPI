@@ -10,6 +10,7 @@
 #include <uacpi/kernel_api.h>
 #include <uacpi/namespace.h>
 #include <uacpi/notify.h>
+#include <uacpi/registers.h>
 #include <uacpi/sleep.h>
 #include <uacpi/uacpi.h>
 
@@ -2418,6 +2419,20 @@ void test_fixed_events(void)
      * The handler of the RTC is left in place on purpose, it's expected to
      * be taken care of when uACPI is deinitialized.
      */
+}
+
+void test_mmio_pm1_evt_blk(void)
+{
+    uacpi_u64 value;
+
+    CHECK_OK(uacpi_read_register(UACPI_REGISTER_PM1_STS, &value));
+    CHECK(value == 0);
+
+    CHECK_OK(uacpi_write_register(
+        UACPI_REGISTER_PM1_EN, ACPI_PM1_EN_PWRBTN_EN_MASK
+    ));
+    CHECK_OK(uacpi_read_register(UACPI_REGISTER_PM1_EN, &value));
+    CHECK(value == ACPI_PM1_EN_PWRBTN_EN_MASK);
 }
 
 // Expects a FADT that doesn't describe any GPE blocks

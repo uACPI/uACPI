@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <uacpi/internal/resources.h> // This is private API, but we have to use it for tests here.
 #include <uacpi/resources.h>
 
@@ -318,20 +320,21 @@ TEST_CASE_NATIVE(
     Vendor_Short_Long,
     {
         UACPI_RESOURCE_TYPE_VENDOR_SMALL,
-        0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00,
-        0x07, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA,
+        0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00,
+        0x07, 0x00, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE,
+        0xBA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 
         UACPI_RESOURCE_TYPE_VENDOR_SMALL,
         0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00,
-        0x01, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
 
         UACPI_RESOURCE_TYPE_VENDOR_LARGE,
         0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00,
-        0x21, 0x44, 0xA6, 0x5A, 0x82, 0x83, 0x57, 0x7D,
-        0x0C, 0x65, 0x90, 0xB0, 0xE0, 0x10, 0xC8, 0x96,
-        0xA6, 0x96, 0x80, 0x5A, 0xA8, 0xA7, 0x06, 0xC5,
-        0x77, 0xD8, 0xA7, 0x67, 0x53, 0xE3, 0x86, 0x03,
-        0x39, 0xDC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x21, 0x00, 0x44, 0xA6, 0x5A, 0x82, 0x83, 0x57,
+        0x7D, 0x0C, 0x65, 0x90, 0xB0, 0xE0, 0x10, 0xC8,
+        0x96, 0xA6, 0x96, 0x80, 0x5A, 0xA8, 0xA7, 0x06,
+        0xC5, 0x77, 0xD8, 0xA7, 0x67, 0x53, 0xE3, 0x86,
+        0x03, 0x39, 0xDC, 0x00, 0x00, 0x00, 0x00, 0x00,
 
         NATIVE_END_TAG,
     }
@@ -446,7 +449,7 @@ TEST_CASE_NATIVE(
     {
         UACPI_RESOURCE_TYPE_ADDRESS64_EXTENDED,
         0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00,
-        0x03, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01,
+        0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01,
         0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0xB2, 0x72, 0xFA, 0x2C, 0x12, 0x2E, 0x2F, 0x2E,
         0x5A, 0x11, 0x92, 0xEB, 0x52, 0x67, 0x7A, 0x56,
@@ -632,7 +635,7 @@ TEST_CASE_NATIVE(
     {
         UACPI_RESOURCE_TYPE_ADDRESS16,
         0x00, 0x00, 0x00, 0x58, 0x00, 0x00, 0x00,
-        0x03, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
         0x01, 0x00, 0xAD, 0xDE, 0xEF, 0xBE, 0xFE, 0xCA,
         0xBE, 0xBA, 0xFE, 0xFE, 0x00, 0x00, 0x00, 0x00,
         0x7B, 0x01, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -645,7 +648,7 @@ TEST_CASE_NATIVE(
 
         UACPI_RESOURCE_TYPE_ADDRESS16,
         0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00,
-        0x03, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01,
+        0x03, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01,
         0x00, 0x00, 0xDE, 0xC0, 0xAD, 0xDE, 0xFE, 0xFE,
         0xFE, 0xCA, 0xBE, 0xBA, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -789,7 +792,7 @@ TEST_CASE_NATIVE(
     {
         UACPI_RESOURCE_TYPE_ADDRESS32,
         0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
-        0x03, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
         0x01, 0x00, 0x00, 0x00, 0x2F, 0x4C, 0xE2, 0x2A,
         0x4B, 0xD5, 0xF2, 0x10, 0x87, 0x36, 0x8D, 0x84,
         0x66, 0x97, 0xA2, 0x38, 0xE0, 0x05, 0x12, 0x7F,
@@ -799,7 +802,7 @@ TEST_CASE_NATIVE(
 
         UACPI_RESOURCE_TYPE_ADDRESS32,
         0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00,
-        0x03, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01,
+        0x03, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01,
         0x00, 0x00, 0x00, 0x00, 0x7E, 0x78, 0x7A, 0xEA,
         0x92, 0x85, 0x3C, 0x5F, 0xFD, 0x05, 0x2E, 0xD4,
         0x63, 0xC7, 0x89, 0xC8, 0x07, 0xF6, 0x78, 0xA0,
@@ -808,7 +811,7 @@ TEST_CASE_NATIVE(
 
         UACPI_RESOURCE_TYPE_ADDRESS32,
         0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00,
-        0x03, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01,
+        0x03, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01,
         0x00, 0x00, 0x00, 0x00, 0x7E, 0x78, 0x7A, 0xEA,
         0x92, 0x85, 0x3C, 0x5F, 0xFD, 0x05, 0x2E, 0xD4,
         0x63, 0xC7, 0x89, 0xC8, 0x07, 0xF6, 0x78, 0xA0,
@@ -1007,7 +1010,7 @@ TEST_CASE_NATIVE(
     {
         UACPI_RESOURCE_TYPE_ADDRESS64,
         0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00,
-        0x03, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0xA9, 0x8F, 0x04, 0xC6, 0xB6, 0xAB, 0x01, 0xD4,
         0xD5, 0xE1, 0x15, 0xBD, 0x18, 0x0E, 0xF2, 0xF3,
@@ -1023,7 +1026,7 @@ TEST_CASE_NATIVE(
 
         UACPI_RESOURCE_TYPE_ADDRESS64,
         0x00, 0x00, 0x00, 0x50, 0x00, 0x00, 0x00,
-        0x03, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01,
+        0x03, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x40, 0xDF, 0x85, 0x90, 0x14, 0xB6, 0xEB, 0xC7,
         0x93, 0x89, 0x5C, 0x2A, 0xDC, 0x54, 0x79, 0x83,
@@ -2104,7 +2107,7 @@ TEST_CASE_NATIVE(
         0xCA, 0x01, 0x38, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // source.string
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // vendor_data
-        0x01, 0x01, 0xFE, 0x00, 0x00, 0x68, 0xFF, 0x00,
+        0x01, 0x01, 0xFE, 0x00, 0x00, 0x00, 0x68, 0xFF,
         0xEF, 0xBE, 0xAD, 0xDE, 0x00, 0x00, 0x00, 0x00,
         0x44, 0xA6, 0x5A, 0x82, 0x83, 0x57, 0x7D, 0xDC,
         0xBE, 0x73, 0x74, 0x72, 0x69, 0x6E, 0x67, 0x20,
@@ -2123,7 +2126,7 @@ TEST_CASE_NATIVE(
         0xCB, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // source.string
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x13, 0x01, 0x01, 0xBE, 0xDA, 0x00,
+        0x00, 0x00, 0x13, 0x01, 0x01, 0x00, 0xBE, 0xDA,
         0x12, 0x18, 0x34, 0x87, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 
@@ -2238,7 +2241,7 @@ TEST_CASE_AML(
          *         0x85, 0x58, 0x7E, 0xDB,
          * })
          */
-        0x8E, 0x53, 0x00, 0x01, 0x38, 0x04, 0x03, 0x2F,
+        0x8E, 0x53, 0x00, 0x01, 0x38, 0x04, 0x03, 0xB7,
         0x00, 0x01, 0x10, 0x00, 0x44, 0xA6, 0x5A, 0x82,
         0x83, 0x57, 0x7D, 0xDC, 0x84, 0x56, 0x7A, 0xDD,
         0x85, 0x58, 0x7E, 0xDB, 0x74, 0x68, 0x65, 0x20,
@@ -2256,7 +2259,7 @@ TEST_CASE_AML(
          *     0x29, ResourceConsumer, ,
          * )
          */
-        0x8E, 0x0B, 0x00, 0x01, 0x29, 0x04, 0x02, 0x13,
+        0x8E, 0x0B, 0x00, 0x01, 0x29, 0x04, 0x02, 0x46,
         0x00, 0x01, 0x00, 0x00, 0x20, 0x00,
 
         AML_END_TAG,
@@ -2272,7 +2275,7 @@ TEST_CASE_NATIVE(
         0x38, 0x01, 0x3A, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // source.string
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // vendor_data
-        0x03, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x03, 0x2D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x44, 0xA6, 0x5A, 0x82, 0x83, 0x57, 0x7D, 0xDC,
         0x84, 0x56, 0x7A, 0xDD, 0x85, 0x58, 0x7E, 0xDB,
         0x74, 0x68, 0x65, 0x20, 0x72, 0x65, 0x6D, 0x6F,
@@ -2291,7 +2294,7 @@ TEST_CASE_NATIVE(
         0x29, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // source.string
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x02, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 
         NATIVE_END_TAG,
@@ -2365,6 +2368,661 @@ static const struct test_case test_cases[] = {
     TEST_CASE_PTRS(CSI2Bus),
 };
 
+TEST_CASE_AML(
+    GpioIntBadVendorDataOffset,
+    {
+        0x8C, 0x18, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x40, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x41, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    ExtendedIrqTooManyInterrupts,
+    {
+        0x89, 0x06, 0x00, 0x01, 0xFF, 0x05, 0x00, 0x00,
+        0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    ExtendedIrqWithoutInterrupts,
+    {
+        0x89, 0x02, 0x00, 0x01, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    I2CTypeDataTooLong,
+    {
+        0x8E, 0x0F, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    UARTTypeDataTooLong,
+    {
+        0x8E, 0x09, 0x00, 0x02, 0x00, 0x03, 0x00, 0x00,
+        0x00, 0x01, 0x0A, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+#define TEST_CASE_REENCODED(name, ...) \
+    static uint8_t res_reencoded_##name[] = __VA_ARGS__;
+
+TEST_CASE_AML(
+    GpioIntSourceWithTrailingBytes,
+    {
+        0x8C, 0x23, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x22, 0x00, 0x04, 0x00, 0x01,
+        0x00, 0x5C, 0x47, 0x50, 0x4F, 0x00, 0x4A, 0x55,
+        0x4E, 0x4B, 0xDE, 0xAD, 0xBE, 0xEF,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    GpioIntSourceWithTrailingBytes,
+    {
+        0x8C, 0x1F, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1E, 0x00, 0x04, 0x00, 0x01,
+        0x00, 0x5C, 0x47, 0x50, 0x4F, 0x00, 0xDE, 0xAD,
+        0xBE, 0xEF,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    GpioIntPaddedPinTable,
+    {
+        0x8C, 0x1A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x19, 0x00,
+        0x00, 0x1B, 0x00, 0x1D, 0x00, 0x00, 0x00, 0xEE,
+        0xEE, 0xAD, 0xDE, 0x41, 0x00,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    GpioIntPaddedPinTable,
+    {
+        0x8C, 0x18, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x00, 0x00, 0xAD,
+        0xDE, 0x41, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    PinGroupFunctionPaddedLabel,
+    {
+        0x91, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x11, 0x00, 0x15, 0x00, 0x17, 0x00, 0x00,
+        0x00, 0x53, 0x00, 0xEE, 0xEE, 0x4C, 0x00,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    PinGroupFunctionPaddedLabel,
+    {
+        0x91, 0x12, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x11, 0x00, 0x13, 0x00, 0x15, 0x00, 0x00,
+        0x00, 0x53, 0x00, 0x4C, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    GpioIntTrailingBytesAfterVendorData,
+    {
+        0x8C, 0x1C, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x11, 0x22, 0x33, 0x44,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    GpioIntTrailingBytesAfterVendorData,
+    {
+        0x8C, 0x1A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x11, 0x22,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    ClockInputSourceOfOddLength,
+    {
+        0x93, 0x1B, 0x00, 0x01, 0x01, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x5E, 0x5E, 0x50,
+        0x41, 0x54, 0x48, 0x2E, 0x58, 0x58, 0x58, 0x58,
+        0x2E, 0x59, 0x59, 0x59, 0x59, 0x00,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    ClockInputSourceOfOddLength,
+    {
+        0x93, 0x1B, 0x00, 0x01, 0x01, 0x00, 0x01, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x5E, 0x5E, 0x50,
+        0x41, 0x54, 0x48, 0x2E, 0x58, 0x58, 0x58, 0x58,
+        0x2E, 0x59, 0x59, 0x59, 0x59, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    I2CLegacyVirtualRegister,
+    {
+        0x8E, 0x0F, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x5A, 0x01, 0x06, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00,
+
+        AML_END_TAG,
+    }
+)
+TEST_CASE_REENCODED(
+    I2CLegacyVirtualRegister,
+    {
+        0x8E, 0x0F, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x5A, 0x01, 0x06, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00,
+
+        AML_END_TAG,
+    }
+)
+
+struct reencode_test_case {
+    const char *name;
+    uint8_t *aml_bytes;
+    size_t num_aml_bytes;
+    uint8_t *reencoded_bytes;
+    size_t num_reencoded_bytes;
+};
+
+#define REENCODE_TEST_CASE(name)                    \
+    {                                               \
+        #name,                                      \
+        res_aml_##name,                             \
+        UACPI_ARRAY_SIZE(res_aml_##name),           \
+        res_reencoded_##name,                       \
+        UACPI_ARRAY_SIZE(res_reencoded_##name),     \
+    }
+
+static const struct reencode_test_case reencode_test_cases[] = {
+    REENCODE_TEST_CASE(GpioIntSourceWithTrailingBytes),
+    REENCODE_TEST_CASE(GpioIntPaddedPinTable),
+    REENCODE_TEST_CASE(PinGroupFunctionPaddedLabel),
+    REENCODE_TEST_CASE(GpioIntTrailingBytesAfterVendorData),
+    REENCODE_TEST_CASE(ClockInputSourceOfOddLength),
+    REENCODE_TEST_CASE(I2CLegacyVirtualRegister),
+};
+
+static void run_reencode_resource_tests(void)
+{
+    const struct reencode_test_case *test;
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource *resource;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(reencode_test_cases); i++) {
+        test = &reencode_test_cases[i];
+        printf("Running reencode resource test '%s'...", test->name);
+
+        aml_buffer.bytes = test->aml_bytes;
+        aml_buffer.length = test->num_aml_bytes;
+
+        ret = uacpi_get_resource_from_buffer(aml_buffer, &resource);
+        ensure_ok_status(ret);
+        uacpi_free_resource(resource);
+
+        ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+        ensure_ok_status(ret);
+
+        ret = uacpi_native_resources_to_aml(resources, &resource_template);
+        ensure_ok_status(ret);
+
+        if (resource_template->buffer->size != test->num_reencoded_bytes) {
+            error(
+                "unexpected AML length %zu (expected %zu)\n",
+                resource_template->buffer->size, test->num_reencoded_bytes
+            );
+        }
+
+        if (memcmp(resource_template->buffer->byte_data,
+                   test->reencoded_bytes, test->num_reencoded_bytes) != 0)
+            error("reencoded AML doesn't match\n");
+
+        uacpi_free_resources(resources);
+        uacpi_object_unref(resource_template);
+        puts("OK");
+    }
+}
+
+TEST_CASE_AML(
+    GpioIntPinTableAfterSource,
+    {
+        0x8C, 0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x08, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+        0x06, 0x07, 0x08,
+
+        AML_END_TAG,
+    }
+)
+
+TEST_CASE_AML(
+    GpioIntVendorDataTooLong,
+    {
+        0x8C, 0x1A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x19, 0x00, 0x1B, 0x00, 0x10, 0x00, 0x01,
+        0x00, 0x41, 0x00, 0x11, 0x22,
+
+        AML_END_TAG,
+    }
+)
+
+struct invalid_test_case {
+    const char *name;
+    uint8_t *aml_bytes;
+    size_t num_aml_bytes;
+};
+
+#define INVALID_TEST_CASE(name)               \
+    {                                         \
+        #name,                                \
+        res_aml_##name,                       \
+        UACPI_ARRAY_SIZE(res_aml_##name),     \
+    }
+
+static const struct invalid_test_case invalid_test_cases[] = {
+    INVALID_TEST_CASE(GpioIntBadVendorDataOffset),
+    INVALID_TEST_CASE(ExtendedIrqTooManyInterrupts),
+    INVALID_TEST_CASE(ExtendedIrqWithoutInterrupts),
+    INVALID_TEST_CASE(I2CTypeDataTooLong),
+    INVALID_TEST_CASE(UARTTypeDataTooLong),
+    INVALID_TEST_CASE(GpioIntPinTableAfterSource),
+    INVALID_TEST_CASE(GpioIntVendorDataTooLong),
+};
+
+static void run_invalid_resource_tests(void)
+{
+    const struct invalid_test_case *test;
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource *resource;
+    uacpi_status ret;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(invalid_test_cases); i++) {
+        test = &invalid_test_cases[i];
+        printf("Running invalid resource test '%s'...", test->name);
+
+        aml_buffer.bytes = test->aml_bytes;
+        aml_buffer.length = test->num_aml_bytes;
+
+        ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+        if (ret != UACPI_STATUS_AML_INVALID_RESOURCE)
+            error("from_aml returned %s\n", uacpi_status_to_string(ret));
+
+        ret = uacpi_get_resource_from_buffer(aml_buffer, &resource);
+        if (ret != UACPI_STATUS_AML_INVALID_RESOURCE) {
+            error(
+                "get_resource_from_buffer returned %s\n",
+                uacpi_status_to_string(ret)
+            );
+        }
+
+        puts("OK");
+    }
+}
+
+static void expect_native_rejected(const char *name, uacpi_resource *resource)
+{
+    uacpi_resources resources;
+    uacpi_object *resource_template = NULL;
+    uacpi_status ret;
+
+    printf("Running invalid native resource test '%s'...", name);
+
+    resources.length = resource->length;
+    resources.entries = resource;
+
+    ret = uacpi_native_resources_to_aml(&resources, &resource_template);
+    if (ret != UACPI_STATUS_INVALID_ARGUMENT)
+        error("to_aml returned %s\n", uacpi_status_to_string(ret));
+
+    puts("OK");
+}
+
+static void run_invalid_native_resource_tests(void)
+{
+    uacpi_resource *resource;
+
+    resource = do_calloc(1, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_EXTENDED_IRQ;
+    resource->length = sizeof(*resource);
+    expect_native_rejected("ExtendedIrqWithoutInterrupts", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->gpio_connection.pin_table_length = 1;
+    expect_native_rejected("GpioWithoutPinTable", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->i2c_connection.common.type = ACPI_SERIAL_TYPE_I2C;
+    resource->i2c_connection.common.vendor_data_length = 1;
+    expect_native_rejected("I2CWithoutVendorData", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->i2c_connection.common.type = 0xFF;
+    expect_native_rejected("SerialBadType", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->length = sizeof(*resource);
+    resource->gpio_connection.pin_table_length = 0x8000;
+    resource->gpio_connection.pin_table = do_calloc(0x8000, sizeof(uacpi_u16));
+    expect_native_rejected("GpioTooLarge", resource);
+    free(resource->gpio_connection.pin_table);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_IRQ;
+    resource->length = sizeof(*resource);
+    resource->irq.num_irqs = 1;
+    resource->irq.irqs[0] = 16;
+    expect_native_rejected("IrqOutOfRange", resource);
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_DMA;
+    resource->length = sizeof(*resource);
+    resource->dma.num_channels = 1;
+    resource->dma.channels[0] = 8;
+    expect_native_rejected("DmaChannelOutOfRange", resource);
+    free(resource);
+}
+
+static void expect_native_encodes(
+    const char *name, uacpi_resource *resource,
+    const uint8_t *expected, size_t num_expected
+)
+{
+    uacpi_resources resources;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+
+    printf("Running native resource test '%s'...", name);
+
+    resources.length = resource->length;
+    resources.entries = resource;
+
+    ret = uacpi_native_resources_to_aml(&resources, &resource_template);
+    ensure_ok_status(ret);
+
+    if (resource_template->buffer->size != num_expected) {
+        error(
+            "unexpected AML length %zu (expected %zu)\n",
+            resource_template->buffer->size, num_expected
+        );
+    }
+
+    if (memcmp(resource_template->buffer->byte_data, expected,
+               num_expected) != 0)
+        error("AML doesn't match\n");
+
+    uacpi_object_unref(resource_template);
+    puts("OK");
+}
+
+static void run_native_resource_tests(void)
+{
+    static uacpi_u16 pins[] = { 5, 6 };
+    static uacpi_u8 vendor_data[] = { 0xAB, 0xCD };
+    static const uint8_t gpio_aml[] = {
+        0x8C, 0x1A, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00,
+        0x00, 0x1B, 0x00, 0x1B, 0x00, 0x02, 0x00, 0x05,
+        0x00, 0x06, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    };
+    static const uint8_t i2c_aml[] = {
+        0x8E, 0x11, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x00, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00, 0xAB, 0xCD,
+
+        AML_END_TAG,
+    };
+    static const uint8_t irq_aml[] = {
+        0x23, 0x20, 0x00, 0x21,
+
+        AML_END_TAG,
+    };
+    static const uint8_t irq_bad_polarity_aml[] = {
+        0x23, 0x20, 0x00, 0x00,
+
+        AML_END_TAG,
+    };
+    uacpi_resource *resource;
+    uacpi_resource_gpio_connection *gpio;
+    uacpi_resource_i2c_connection *i2c;
+    uacpi_resource_irq *irq;
+
+    resource = do_calloc(1, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_GPIO_CONNECTION;
+    resource->length = sizeof(*resource);
+    gpio = &resource->gpio_connection;
+    gpio->revision_id = 1;
+    gpio->type = UACPI_GPIO_CONNECTION_IO;
+    gpio->pin_table_length = UACPI_ARRAY_SIZE(pins);
+    gpio->pin_table = pins;
+    gpio->vendor_data_length = sizeof(vendor_data);
+    gpio->vendor_data = vendor_data;
+    expect_native_encodes(
+        "GpioIoFromPointers", resource, gpio_aml, sizeof(gpio_aml)
+    );
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION;
+    resource->length = sizeof(*resource);
+    i2c = &resource->i2c_connection;
+    i2c->common.revision_id = 2;
+    i2c->common.type = ACPI_SERIAL_TYPE_I2C;
+    i2c->common.type_revision_id = 1;
+    i2c->common.type_data_length = 8;
+    i2c->common.vendor_data_length = sizeof(vendor_data);
+    i2c->common.vendor_data = vendor_data;
+    i2c->slave_address = 0x50;
+    i2c->connection_speed = 100000;
+    expect_native_encodes(
+        "I2CFromPointers", resource, i2c_aml, sizeof(i2c_aml)
+    );
+
+    i2c->common.type_data_length = 0x55;
+    expect_native_encodes(
+        "I2CDerivedTypeDataLength", resource, i2c_aml, sizeof(i2c_aml)
+    );
+
+    memset(resource, 0, sizeof(*resource));
+    resource->type = UACPI_RESOURCE_TYPE_IRQ;
+    resource->length = sizeof(*resource);
+    irq = &resource->irq;
+    irq->length_kind = UACPI_RESOURCE_LENGTH_KIND_DONT_CARE;
+    irq->triggering = UACPI_TRIGGERING_EDGE;
+    irq->polarity = UACPI_POLARITY_ACTIVE_HIGH;
+    irq->sharing = UACPI_EXCLUSIVE;
+    irq->wake_capability = UACPI_WAKE_CAPABLE;
+    irq->num_irqs = 1;
+    irq->irqs[0] = 5;
+    expect_native_encodes("IrqWakeCapable", resource, irq_aml, sizeof(irq_aml));
+
+    irq->triggering = UACPI_TRIGGERING_LEVEL;
+    irq->polarity = UACPI_POLARITY_ACTIVE_BOTH;
+    irq->wake_capability = UACPI_NOT_WAKE_CAPABLE;
+    expect_native_encodes(
+        "IrqUnencodablePolarity", resource, irq_bad_polarity_aml,
+        sizeof(irq_bad_polarity_aml)
+    );
+
+    free(resource);
+}
+
+static void test_empty_vendor(void)
+{
+    uacpi_data_view aml_buffer;
+    uacpi_resource *resource;
+    uacpi_status ret;
+    uint8_t *aml;
+
+    printf("Running resource test 'EmptyVendor'...");
+
+    aml = do_malloc(3);
+    aml[0] = 0x84;
+    aml[1] = 0x00;
+    aml[2] = 0x00;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = 3;
+
+    ret = uacpi_get_resource_from_buffer(aml_buffer, &resource);
+    ensure_ok_status(ret);
+
+    if (resource->vendor.length != 0)
+        error("bad vendor data length %u\n", resource->vendor.length);
+
+    uacpi_free_resource(resource);
+    free(aml);
+    puts("OK");
+}
+
+static void test_vendor_long_large(void)
+{
+    uint8_t aml[305] = { 0x84, 0x2C, 0x01, 0x01 };
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource_vendor_typed *vendor;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+    size_t i;
+
+    printf("Running resource test 'VendorLongLarge'...");
+
+    for (i = 4; i < 303; i++)
+        aml[i] = (uint8_t)i;
+    aml[303] = 0x79;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = sizeof(aml);
+
+    ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+    ensure_ok_status(ret);
+
+    vendor = &resources->entries->vendor_typed;
+    if (vendor->length != 300)
+        error("bad vendor data length %u\n", vendor->length);
+    if (vendor->sub_type != 0x01)
+        error("bad sub type 0x%02X\n", vendor->sub_type);
+    if (memcmp(vendor->uuid, &aml[4], sizeof(vendor->uuid)) != 0)
+        error("bad UUID\n");
+
+    ret = uacpi_native_resources_to_aml(resources, &resource_template);
+    ensure_ok_status(ret);
+
+    if (resource_template->buffer->size != sizeof(aml))
+        error("bad AML size %zu\n", resource_template->buffer->size);
+    if (memcmp(resource_template->buffer->byte_data, aml, sizeof(aml)) != 0)
+        error("AML doesn't match\n");
+
+    uacpi_free_resources(resources);
+    uacpi_object_unref(resource_template);
+    puts("OK");
+}
+
+static void test_i2c_large_vendor_data(void)
+{
+    uint8_t aml[278] = {
+        0x8E, 0x11, 0x01, 0x02, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x06, 0x01, 0xA0, 0x86, 0x01, 0x00,
+        0x50, 0x00,
+    };
+    uacpi_data_view aml_buffer;
+    uacpi_resources *resources;
+    uacpi_resource_i2c_connection *i2c;
+    uacpi_object *resource_template;
+    uacpi_status ret;
+    size_t i;
+
+    printf("Running resource test 'I2CLargeVendorData'...");
+
+    for (i = 0; i < 256; i++)
+        aml[18 + i] = (uint8_t)i;
+    aml[274] = 'A';
+    aml[276] = 0x79;
+
+    aml_buffer.bytes = aml;
+    aml_buffer.length = sizeof(aml);
+
+    ret = uacpi_native_resources_from_aml(aml_buffer, &resources);
+    ensure_ok_status(ret);
+
+    i2c = &resources->entries->i2c_connection;
+    if (i2c->common.vendor_data_length != 256)
+        error("bad vendor data length %u\n", i2c->common.vendor_data_length);
+    if (memcmp(i2c->common.vendor_data, &aml[18], 256) != 0)
+        error("bad vendor data\n");
+    if (i2c->common.source.length != 2)
+        error("bad resource source length %u\n", i2c->common.source.length);
+
+    ret = uacpi_native_resources_to_aml(resources, &resource_template);
+    ensure_ok_status(ret);
+
+    if (resource_template->buffer->size != sizeof(aml))
+        error("bad AML size %zu\n", resource_template->buffer->size);
+    if (memcmp(resource_template->buffer->byte_data, aml, sizeof(aml)) != 0)
+        error("AML doesn't match\n");
+
+    uacpi_free_resources(resources);
+    uacpi_object_unref(resource_template);
+    puts("OK");
+}
+
 static bool have_offset(const struct test_case *test, size_t offset)
 {
     size_t i;
@@ -2380,6 +3038,14 @@ void run_resource_tests(void)
 {
     size_t fail_count = 0;
     size_t i;
+
+    run_invalid_resource_tests();
+    run_invalid_native_resource_tests();
+    run_reencode_resource_tests();
+    run_native_resource_tests();
+    test_i2c_large_vendor_data();
+    test_vendor_long_large();
+    test_empty_vendor();
 
     if (sizeof(void*) == 4) {
         /*

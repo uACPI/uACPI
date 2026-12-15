@@ -31,6 +31,10 @@
 // The test wants uACPI initialized with UACPI_FLAG_BAD_CSUM_FATAL
 #define API_TEST_BAD_CSUM_FATAL (1 << 1)
 
+#define API_TEST_NO_EC_HANDLER (1 << 2)
+
+#define API_TEST_MMIO_PM1_EVT_BLK (1 << 3)
+
 /*
  * Tests that exercise the API directly instead of evaluating \MAIN, selected
  * by the value that the test case is expected to return.
@@ -42,6 +46,21 @@ static const struct api_test {
 } api_tests[] = {
     { "check-object-api-works", test_object_api, 0 },
     { "check-address-spaces-work", test_address_spaces, 0 },
+    { "check-global-lock-nesting", test_global_lock_nesting, 0 },
+    { "check-opregion-concurrency", test_opregion_concurrency, 0 },
+    { "check-reg-opregions", test_reg_opregions, API_TEST_NO_EC_HANDLER },
+#ifdef UACPI_PHYS_ADDR_IS_32BITS
+    { "check-mappings-above-4gib", test_mappings_above_4gib, 0 },
+#endif
+#if UACPI_POINTER_SIZE == 4
+    { "check-regions-of-4gib-or-more", test_regions_of_4gib_or_more, 0 },
+#endif
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+    {
+        "check-namespace-node-user-data",
+        test_namespace_node_user_data, 0
+    },
+#endif
     { "check-notify-install-handles-oom", test_notify_install_oom, 0 },
     { "check-notify-handlers-dont-deadlock", test_notify_handlers_vs_work, 0 },
     { "check-event-api-doesnt-deadlock", test_event_api_vs_work, 0 },
@@ -70,7 +89,12 @@ static const struct api_test {
 static const struct api_test builtin_api_tests[] = {
     { "resource-tests", run_resource_tests, 0 },
     { "fixed-events", test_fixed_events, 0 },
+    {
+        "mmio-pm1-event-block", test_mmio_pm1_evt_blk,
+        API_TEST_MMIO_PM1_EVT_BLK
+    },
     { "global-lock", test_global_lock, 0 },
+    { "gas-mappings", test_gas_mappings, 0 },
     {
         "bad-checksum-tables", test_bad_checksum_tables,
         API_TEST_BAD_CSUM_FATAL
@@ -444,6 +468,8 @@ static void run_test(
 
     g_no_fadt_gpe_blocks = api_test != NULL &&
                            (api_test->flags & API_TEST_NO_FADT_GPE_BLOCKS);
+    g_mmio_pm1_evt_blk = api_test != NULL &&
+                         (api_test->flags & API_TEST_MMIO_PM1_EVT_BLK);
 
     xsdt = make_xsdt(&rsdp, dsdt_path, ssdt_paths);
     g_rsdp = (uacpi_phys_addr)((uintptr_t)&rsdp);
@@ -539,11 +565,13 @@ static void run_test(
         uacpi_object_unref(runner_id);
     }
 
-    st = uacpi_install_address_space_handler(
-        uacpi_namespace_root(), UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
-        handle_ec, NULL
-    );
-    ensure_ok_status(st);
+    if (api_test == NULL || !(api_test->flags & API_TEST_NO_EC_HANDLER)) {
+        st = uacpi_install_address_space_handler(
+            uacpi_namespace_root(), UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+            handle_ec, NULL
+        );
+        ensure_ok_status(st);
+    }
 
     if (!g_no_fadt_gpe_blocks) {
         st = uacpi_install_gpe_handler(

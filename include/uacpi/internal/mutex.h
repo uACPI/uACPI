@@ -9,6 +9,7 @@ uacpi_bool uacpi_this_thread_owns_aml_mutex(uacpi_mutex*);
 
 uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex*, uacpi_u16 timeout);
 uacpi_status uacpi_release_aml_mutex(uacpi_mutex*);
+uacpi_status uacpi_release_aml_mutex_depth(uacpi_mutex*, uacpi_u16 count);
 
 /*
  * A native mutex is a semaphore that has exactly one unit: whoever takes it
@@ -117,6 +118,9 @@ struct uacpi_recursive_lock {
 uacpi_status uacpi_recursive_lock_init(struct uacpi_recursive_lock *lock);
 uacpi_status uacpi_recursive_lock_deinit(struct uacpi_recursive_lock *lock);
 
+uacpi_bool uacpi_this_thread_owns_recursive_lock(
+    struct uacpi_recursive_lock *lock
+);
 uacpi_status uacpi_recursive_lock_acquire(struct uacpi_recursive_lock *lock);
 uacpi_status uacpi_recursive_lock_release(struct uacpi_recursive_lock *lock);
 
