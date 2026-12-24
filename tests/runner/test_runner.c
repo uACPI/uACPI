@@ -79,10 +79,10 @@ static const struct api_test {
 };
 
 /*
- * API tests that don't need any AML to work with. These are selected by name,
- * and are run against an empty DSDT.
+ * Tests that don't need any AML to work with. These are selected by name, and
+ * are run against an empty DSDT.
  */
-static const struct api_test builtin_api_tests[] = {
+static const struct api_test builtin_tests[] = {
     { "resource-tests", run_resource_tests, 0 },
     { "fixed-events", test_fixed_events, 0 },
     {
@@ -709,8 +709,8 @@ int main(int argc, char *argv[])
     parse_args(&PARSER, argc, argv);
 
     if (is_set(&LIST_BUILTIN_ARG)) {
-        for (i = 0; i < UACPI_ARRAY_SIZE(builtin_api_tests); ++i)
-            puts(builtin_api_tests[i].name);
+        for (i = 0; i < UACPI_ARRAY_SIZE(builtin_tests); ++i)
+            puts(builtin_tests[i].name);
         return 0;
     }
 
@@ -721,7 +721,7 @@ int main(int argc, char *argv[])
             error("a builtin test can't be given a DSDT to run against");
 
         api_test = find_api_test(
-            builtin_api_tests, UACPI_ARRAY_SIZE(builtin_api_tests),
+            builtin_tests, UACPI_ARRAY_SIZE(builtin_tests),
             get(&BUILTIN_ARG)
         );
         if (api_test == NULL)
