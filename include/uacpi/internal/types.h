@@ -296,6 +296,7 @@ typedef struct uacpi_object {
 } uacpi_object;
 
 uacpi_object *uacpi_create_object(uacpi_object_type type);
+uacpi_bool uacpi_construct_object(uacpi_object *obj, uacpi_object_type type);
 
 enum uacpi_assign_behavior {
     UACPI_ASSIGN_BEHAVIOR_DEEP_COPY,
