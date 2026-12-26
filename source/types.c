@@ -1388,6 +1388,8 @@ uacpi_status uacpi_object_assign(uacpi_object *dst, uacpi_object *src,
     else
         free_object_storage(dst);
 
+    dst->type = UACPI_OBJECT_UNINITIALIZED;
+
     switch (src->type) {
     case UACPI_OBJECT_UNINITIALIZED:
     case UACPI_OBJECT_DEBUG:
