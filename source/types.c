@@ -717,6 +717,16 @@ static void free_object_storage(uacpi_object *obj)
     }
 }
 
+void uacpi_destruct_object(uacpi_object *obj)
+{
+    if (obj->type == UACPI_OBJECT_REFERENCE)
+        uacpi_object_detach_child(obj);
+    else
+        free_object_storage(obj);
+
+    obj->type = UACPI_OBJECT_UNINITIALIZED;
+}
+
 static void free_object(uacpi_object *obj)
 {
     free_object_storage(obj);
@@ -1383,12 +1393,7 @@ uacpi_status uacpi_object_assign(uacpi_object *dst, uacpi_object *src,
     if (src == dst)
         return ret;
 
-    if (dst->type == UACPI_OBJECT_REFERENCE)
-        uacpi_object_detach_child(dst);
-    else
-        free_object_storage(dst);
-
-    dst->type = UACPI_OBJECT_UNINITIALIZED;
+    uacpi_destruct_object(dst);
 
     switch (src->type) {
     case UACPI_OBJECT_UNINITIALIZED:
