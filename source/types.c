@@ -325,23 +325,30 @@ static object_ctor object_constructor_table[UACPI_OBJECT_MAX_TYPE_VALUE + 1] = {
     [UACPI_OBJECT_THERMAL_ZONE] = thermal_zone_alloc,
 };
 
-uacpi_object *uacpi_create_object(uacpi_object_type type)
+uacpi_bool uacpi_construct_object(uacpi_object *obj, uacpi_object_type type)
 {
-    uacpi_object *ret;
     object_ctor ctor;
 
-    ret = uacpi_kernel_alloc_zeroed(sizeof(*ret));
-    if (uacpi_unlikely(ret == UACPI_NULL))
-        return ret;
-
-    uacpi_shareable_init(ret);
-    ret->type = type;
+    uacpi_memzero(obj, sizeof(*obj));
+    uacpi_shareable_init(obj);
+    obj->type = type;
 
     ctor = object_constructor_table[type];
     if (ctor == UACPI_NULL)
+        return UACPI_TRUE;
+
+    return ctor(obj);
+}
+
+uacpi_object *uacpi_create_object(uacpi_object_type type)
+{
+    uacpi_object *ret;
+
+    ret = uacpi_kernel_alloc(sizeof(*ret));
+    if (uacpi_unlikely(ret == UACPI_NULL))
         return ret;
 
-    if (uacpi_unlikely(!ctor(ret))) {
+    if (uacpi_unlikely(!uacpi_construct_object(ret, type))) {
         uacpi_free(ret, sizeof(*ret));
         return UACPI_NULL;
     }
