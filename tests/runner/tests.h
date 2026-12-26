@@ -1,9 +1,19 @@
 #pragma once
 
 void run_resource_tests(void);
+void test_i2c_large_vendor_data(void);
+void test_large_vendor_resource(void);
+void test_empty_vendor_resource(void);
 void test_object_api(void);
 void test_address_spaces(void);
+void test_gas_mappings(void);
+void test_mappings_above_4gib(void);
+void test_regions_of_4gib_or_more(void);
 void test_global_lock(void);
+void test_global_lock_nesting(void);
+void test_opregion_concurrency(void);
+void test_reg_opregions(void);
+void test_namespace_node_user_data(void);
 void test_bad_checksum_tables(void);
 void test_notify_install_oom(void);
 void test_notify_handlers_vs_work(void);
@@ -12,6 +22,7 @@ void test_gpe_handlers(void);
 void test_wake_gpes(void);
 void test_gpe_blocks(void);
 void test_fixed_events(void);
+void test_mmio_pm1_evt_blk(void);
 void test_gpe_block_without_fadt_gpes(void);
 void test_state_reset_vs_gpe_work(void);
 void test_state_reset_vs_notifications(void);

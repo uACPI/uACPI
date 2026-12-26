@@ -325,23 +325,30 @@ static object_ctor object_constructor_table[UACPI_OBJECT_MAX_TYPE_VALUE + 1] = {
     [UACPI_OBJECT_THERMAL_ZONE] = thermal_zone_alloc,
 };
 
-uacpi_object *uacpi_create_object(uacpi_object_type type)
+uacpi_bool uacpi_construct_object(uacpi_object *obj, uacpi_object_type type)
 {
-    uacpi_object *ret;
     object_ctor ctor;
 
-    ret = uacpi_kernel_alloc_zeroed(sizeof(*ret));
-    if (uacpi_unlikely(ret == UACPI_NULL))
-        return ret;
-
-    uacpi_shareable_init(ret);
-    ret->type = type;
+    uacpi_memzero(obj, sizeof(*obj));
+    uacpi_shareable_init(obj);
+    obj->type = type;
 
     ctor = object_constructor_table[type];
     if (ctor == UACPI_NULL)
+        return UACPI_TRUE;
+
+    return ctor(obj);
+}
+
+uacpi_object *uacpi_create_object(uacpi_object_type type)
+{
+    uacpi_object *ret;
+
+    ret = uacpi_kernel_alloc(sizeof(*ret));
+    if (uacpi_unlikely(ret == UACPI_NULL))
         return ret;
 
-    if (uacpi_unlikely(!ctor(ret))) {
+    if (uacpi_unlikely(!uacpi_construct_object(ret, type))) {
         uacpi_free(ret, sizeof(*ret));
         return UACPI_NULL;
     }
@@ -710,6 +717,16 @@ static void free_object_storage(uacpi_object *obj)
     }
 }
 
+void uacpi_destruct_object(uacpi_object *obj)
+{
+    if (obj->type == UACPI_OBJECT_REFERENCE)
+        uacpi_object_detach_child(obj);
+    else
+        free_object_storage(obj);
+
+    obj->type = UACPI_OBJECT_UNINITIALIZED;
+}
+
 static void free_object(uacpi_object *obj)
 {
     free_object_storage(obj);
@@ -976,6 +993,51 @@ void uacpi_object_detach_child(uacpi_object *parent)
     refs_to_remove = uacpi_shareable_refcount(parent);
     while (refs_to_remove--)
         uacpi_object_unref(child);
+}
+
+static uacpi_bool do_object_is_exclusively_owned(
+    uacpi_object *obj, uacpi_u8 depth
+)
+{
+    uacpi_package *pkg;
+    uacpi_size i;
+
+    if (obj == UACPI_NULL)
+        return UACPI_FALSE;
+    if (uacpi_shareable_refcount(obj) != 1)
+        return UACPI_FALSE;
+
+    switch (obj->type) {
+    case UACPI_OBJECT_UNINITIALIZED:
+    case UACPI_OBJECT_INTEGER:
+        return UACPI_TRUE;
+    case UACPI_OBJECT_STRING:
+    case UACPI_OBJECT_BUFFER:
+        return uacpi_shareable_refcount(obj->buffer) == 1;
+    case UACPI_OBJECT_PACKAGE:
+        break;
+    default:
+        return UACPI_FALSE;
+    }
+
+    if (depth == 0)
+        return UACPI_FALSE;
+
+    pkg = obj->package;
+    if (uacpi_shareable_refcount(pkg) != 1)
+        return UACPI_FALSE;
+
+    for (i = 0; i < pkg->count; ++i) {
+        if (!do_object_is_exclusively_owned(pkg->objects[i], depth - 1))
+            return UACPI_FALSE;
+    }
+
+    return UACPI_TRUE;
+}
+
+uacpi_bool uacpi_object_is_exclusively_owned(uacpi_object *obj)
+{
+    return do_object_is_exclusively_owned(obj, 4);
 }
 
 uacpi_object_type uacpi_object_get_type(uacpi_object *obj)
@@ -1376,10 +1438,7 @@ uacpi_status uacpi_object_assign(uacpi_object *dst, uacpi_object *src,
     if (src == dst)
         return ret;
 
-    if (dst->type == UACPI_OBJECT_REFERENCE)
-        uacpi_object_detach_child(dst);
-    else
-        free_object_storage(dst);
+    uacpi_destruct_object(dst);
 
     switch (src->type) {
     case UACPI_OBJECT_UNINITIALIZED:

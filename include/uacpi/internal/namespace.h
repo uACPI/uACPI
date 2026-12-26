@@ -24,6 +24,16 @@
  */
 #define UACPI_NAMESPACE_NODE_FLAG_TEMPORARY (1u << 2)
 
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+struct uacpi_namespace_node_user_data {
+    const void *key;
+    void *value;
+    struct uacpi_namespace_node_user_data *next;
+};
+#endif
+
+struct uacpi_namespace_child_index;
+
 typedef struct uacpi_namespace_node {
     struct uacpi_shareable shareable;
     uacpi_object_name name;
@@ -32,6 +42,10 @@ typedef struct uacpi_namespace_node {
     struct uacpi_namespace_node *parent;
     struct uacpi_namespace_node *child;
     struct uacpi_namespace_node *next;
+    struct uacpi_namespace_child_index *child_index;
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+    struct uacpi_namespace_node_user_data *user_data;
+#endif
 } uacpi_namespace_node;
 
 uacpi_status uacpi_initialize_namespace(void);

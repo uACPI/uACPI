@@ -5,16 +5,26 @@
 #include <uacpi/internal/log.h>
 #include <uacpi/internal/stdlib.h>
 
-static inline uacpi_phys_addr uacpi_truncate_phys_addr_with_warn(uacpi_u64 large_addr)
+static inline uacpi_bool uacpi_range_fits(
+    uacpi_u64 base, uacpi_u64 length, uacpi_u64 max
+)
 {
-    if (sizeof(uacpi_phys_addr) < 8 && large_addr > 0xFFFFFFFF) {
-        uacpi_warn(
-            "truncating a physical address 0x%"UACPI_PRIX64
-            " outside of address space\n", UACPI_FMT64(large_addr)
-        );
-    }
+    if (base > max)
+        return UACPI_FALSE;
+    if (length == 0)
+        return UACPI_TRUE;
 
-    return (uacpi_phys_addr)large_addr;
+    return length - 1 <= max - base;
+}
+
+#define uacpi_phys_range_fits(base, length) \
+    uacpi_range_fits(base, length, (uacpi_phys_addr)-1)
+#define uacpi_io_range_fits(base, length) \
+    uacpi_range_fits(base, length, (uacpi_io_addr)-1)
+
+static inline uacpi_bool uacpi_fits_size(uacpi_u64 value)
+{
+    return (uacpi_size)value == value;
 }
 
 #define UACPI_PTR_TO_VIRT_ADDR(ptr)   ((uacpi_virt_addr)(ptr))
@@ -39,6 +49,7 @@ uacpi_status uacpi_string_to_integer(
 );
 
 uacpi_bool uacpi_is_valid_nameseg(uacpi_u8 *nameseg);
+uacpi_bool uacpi_is_printable_char(uacpi_char c);
 
 void uacpi_free_dynamic_string(const uacpi_char *str);
 

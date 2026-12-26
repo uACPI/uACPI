@@ -68,6 +68,10 @@ typedef struct uacpi_address_space_handler {
     uacpi_handle user_context;
     struct uacpi_address_space_handler *next;
     struct uacpi_operation_region *regions;
+
+    // In-flight calls, and teardowns that are not done by install/uninstall
+    uacpi_size active_users;
+
     uacpi_u16 space;
 
 #define UACPI_ADDRESS_SPACE_HANDLER_DEFAULT (1 << 0)
@@ -124,6 +128,17 @@ typedef struct uacpi_operation_region {
     uacpi_u8 state_flags;
     uacpi_u64 offset;
     uacpi_u64 length;
+
+    // In-flight calls to the handler
+    uacpi_size active_calls;
+
+    /*
+     * Set if the region was taken away by AML while there were calls in
+     * flight, detached by whoever finishes last.
+     */
+    uacpi_address_space_handler *detach_handler;
+    uacpi_namespace_node *detach_node;
+    uacpi_handle detach_context;
 
     union {
         // If space == TABLE_DATA
@@ -281,6 +296,8 @@ typedef struct uacpi_object {
 } uacpi_object;
 
 uacpi_object *uacpi_create_object(uacpi_object_type type);
+uacpi_bool uacpi_construct_object(uacpi_object *obj, uacpi_object_type type);
+void uacpi_destruct_object(uacpi_object *obj);
 
 enum uacpi_assign_behavior {
     UACPI_ASSIGN_BEHAVIOR_DEEP_COPY,
@@ -292,6 +309,8 @@ uacpi_status uacpi_object_assign(uacpi_object *dst, uacpi_object *src,
 
 void uacpi_object_attach_child(uacpi_object *parent, uacpi_object *child);
 void uacpi_object_detach_child(uacpi_object *parent);
+
+uacpi_bool uacpi_object_is_exclusively_owned(uacpi_object *obj);
 
 struct uacpi_object *uacpi_create_internal_reference(
     enum uacpi_reference_kind kind, uacpi_object *child

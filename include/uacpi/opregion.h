@@ -2,6 +2,7 @@
 
 #include <uacpi/types.h>
 #include <uacpi/status.h>
+#include <uacpi/namespace.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,12 @@ extern "C" {
  * type 'space' underneath 'device_node'. Note that this recursion stops as
  * soon as another device node that already has an address space handler of
  * this type installed is encountered.
+ *
+ * NOTE:
+ * - The handler may be invoked from several threads at the same time, for the
+ *   same region as well as for different ones
+ * - This must not be called from the READ, WRITE or ATTACH callback of an
+ *   address space handler, or with the global lock held
  */
 uacpi_status uacpi_install_address_space_handler(
     uacpi_namespace_node *device_node, enum uacpi_address_space space,
@@ -22,12 +29,33 @@ uacpi_status uacpi_install_address_space_handler(
 );
 
 /**
+ * Same as uacpi_install_address_space_handler, except that no _REG methods are
+ * executed upon installation. The caller is expected to execute _REG manually
+ * via uacpi_reg{_all}_opregions() once ready.
+ *
+ * NOTE:
+ * - The handler may be invoked from several threads at the same time, for the
+ *   same region as well as for different ones
+ * - This must not be called from the READ, WRITE or ATTACH callback of an
+ *   address space handler, or with the global lock held
+ */
+uacpi_status uacpi_install_address_space_handler_no_reg(
+    uacpi_namespace_node *device_node, enum uacpi_address_space space,
+    uacpi_region_handler handler, uacpi_handle handler_context
+);
+
+/**
  * Uninstall a handler of type 'space' previously installed to a device node.
+ * The handler is guaranteed to not be running, and to never be invoked again
+ * once this function returns.
  *
  * 'handler' must be the handler that is currently installed there, otherwise
  * nothing is uninstalled, and UACPI_STATUS_INVALID_ARGUMENT is returned. This
  * makes sure that a handler that was installed by somebody else in the
  * meantime is not uninstalled by mistake.
+ *
+ * NOTE: must not be called from the READ, WRITE or ATTACH callback of an
+ *       address space handler, or with the global lock held.
  */
 uacpi_status uacpi_uninstall_address_space_handler(
     uacpi_namespace_node *device_node, enum uacpi_address_space space,
@@ -36,13 +64,28 @@ uacpi_status uacpi_uninstall_address_space_handler(
 
 /**
  * Execute _REG(space, ACPI_REG_CONNECT) for all of the opregions with this
- * address space underneath this device. This should only be called manually
- * if you want to register an early handler that must be available before the
- * call to uacpi_namespace_initialize().
+ * address space underneath 'node', which must have a handler for it installed
+ * either to itself or to one of its parents. This should only be called
+ * manually if you want to register an early handler that must be available
+ * before the call to uacpi_namespace_initialize(), or a handler installed via
+ * uacpi_install_address_space_handler_no_reg().
+ *
+ * For EmbeddedControl and GeneralPurposeIo, this calls _REG on 'node' even
+ * if 'node' has no opregions in that address space. For EmbeddedControl,
+ * this also calls _REG on embedded controllers under 'node' that use the
+ * same handler and have no EmbeddedControl opregions.
  */
 uacpi_status uacpi_reg_all_opregions(
-    uacpi_namespace_node *device_node,
-    enum uacpi_address_space space
+    uacpi_namespace_node *node, enum uacpi_address_space space
+);
+
+/**
+ * Same as uacpi_reg_all_opregions, but only for the opregions that are at most
+ * 'max_depth' levels underneath 'node', where 1 is only its direct children.
+ */
+uacpi_status uacpi_reg_opregions(
+    uacpi_namespace_node *node, enum uacpi_address_space space,
+    uacpi_u32 max_depth
 );
 
 #endif // !UACPI_BAREBONES_MODE

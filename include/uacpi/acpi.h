@@ -85,7 +85,7 @@ UACPI_PACKED(struct acpi_sdt_hdr {
     uacpi_char oemid[6];
     uacpi_char oem_table_id[8];
     uacpi_u32 oem_revision;
-    uacpi_u32 creator_id;
+    uacpi_char creator_id[4];
     uacpi_u32 creator_revision;
 })
 UACPI_EXPECT_SIZEOF(struct acpi_sdt_hdr, 36);
@@ -1540,7 +1540,7 @@ UACPI_PACKED(struct acpi_resource_pin_group {
     uacpi_u8 revision_id;
     uacpi_u16 flags;
     uacpi_u16 pin_table_offset;
-    uacpi_u16 source_lable_offset;
+    uacpi_u16 source_label_offset;
     uacpi_u16 vendor_data_offset;
     uacpi_u16 vendor_data_length;
 })
@@ -1550,10 +1550,10 @@ UACPI_PACKED(struct acpi_resource_pin_group_function {
     struct acpi_large_item common;
     uacpi_u8 revision_id;
     uacpi_u16 flags;
-    uacpi_u16 function;
+    uacpi_u16 function_number;
     uacpi_u8 source_index;
     uacpi_u16 source_offset;
-    uacpi_u16 source_lable_offset;
+    uacpi_u16 source_label_offset;
     uacpi_u16 vendor_data_offset;
     uacpi_u16 vendor_data_length;
 })
@@ -1567,7 +1567,7 @@ UACPI_PACKED(struct acpi_resource_pin_group_configuration {
     uacpi_u32 value;
     uacpi_u8 source_index;
     uacpi_u16 source_offset;
-    uacpi_u16 source_lable_offset;
+    uacpi_u16 source_label_offset;
     uacpi_u16 vendor_data_offset;
     uacpi_u16 vendor_data_length;
 })

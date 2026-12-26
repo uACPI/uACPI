@@ -76,11 +76,40 @@ UACPI_PACKED(struct uacpi_rxsdt {
     uacpi_u8 ptr_bytes[];
 })
 
+static void make_printable(uacpi_char *string, uacpi_size length)
+{
+    uacpi_size i;
+
+    for (i = 0; i < length && string[i] != '\0'; ++i) {
+        if (!uacpi_is_printable_char(string[i]))
+            string[i] = '?';
+    }
+}
+
+void uacpi_make_printable_table_header(
+    const struct acpi_sdt_hdr *hdr, struct acpi_sdt_hdr *out_hdr
+)
+{
+    /*
+     * A table may be shorter than its header, and whatever follows it may not
+     * be mapped. The signature comes before the length field, which has to
+     * be readable for this anyway, so it is always copied.
+     */
+    uacpi_memcpy_zerout(out_hdr, hdr, sizeof(*out_hdr), hdr->length);
+    uacpi_memcpy(out_hdr->signature, hdr->signature, sizeof(hdr->signature));
+
+    make_printable(out_hdr->signature, sizeof(out_hdr->signature));
+    make_printable(out_hdr->oemid, sizeof(out_hdr->oemid));
+    make_printable(out_hdr->oem_table_id, sizeof(out_hdr->oem_table_id));
+    make_printable(out_hdr->creator_id, sizeof(out_hdr->creator_id));
+}
+
 static void dump_table_header(
     uacpi_phys_addr phys_addr, void *hdr
 )
 {
     struct acpi_sdt_hdr *sdt = hdr;
+    struct acpi_sdt_hdr printable_hdr;
 
     if (uacpi_signatures_match(hdr, ACPI_FACS_SIGNATURE)) {
         uacpi_info(
@@ -92,20 +121,45 @@ static void dump_table_header(
 
     if (!uacpi_memcmp(hdr, ACPI_RSDP_SIGNATURE, sizeof(ACPI_RSDP_SIGNATURE) - 1)) {
         struct acpi_rsdp *rsdp = hdr;
+        uacpi_char oemid[sizeof(rsdp->oemid)];
+
+        uacpi_memcpy(oemid, rsdp->oemid, sizeof(oemid));
+        make_printable(oemid, sizeof(oemid));
 
         uacpi_info(
             "RSDP 0x%016"UACPI_PRIX64" %08X v%02X (%6.6s)",
             UACPI_FMT64(phys_addr), rsdp->revision >= 2 ? rsdp->length : 20,
-            rsdp->revision, rsdp->oemid
+            rsdp->revision, oemid
         );
         return;
     }
 
+    uacpi_make_printable_table_header(sdt, &printable_hdr);
     uacpi_info(
-        "%.4s 0x%016"UACPI_PRIX64" %08X v%02X (%6.6s %8.8s)",
-        sdt->signature, UACPI_FMT64(phys_addr), sdt->length, sdt->revision,
-        sdt->oemid, sdt->oem_table_id
+        "%.4s 0x%016"UACPI_PRIX64" %08X v%02X "
+        "(%6.6s %8.8s %08X %4.4s %08X)",
+        printable_hdr.signature, UACPI_FMT64(phys_addr), sdt->length,
+        sdt->revision, printable_hdr.oemid, printable_hdr.oem_table_id,
+        printable_hdr.oem_revision, printable_hdr.creator_id,
+        printable_hdr.creator_revision
     );
+}
+
+static uacpi_bool firmware_table_install_failed(uacpi_status ret)
+{
+    switch (ret) {
+    case UACPI_STATUS_OK:
+    case UACPI_STATUS_OVERRIDDEN:
+    case UACPI_STATUS_DENIED:
+        return UACPI_FALSE;
+    default:
+        return UACPI_TRUE;
+    }
+}
+
+static uacpi_bool table_address_fits(uacpi_u64 address)
+{
+    return uacpi_phys_range_fits(address, sizeof(struct acpi_sdt_hdr));
 }
 
 static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
@@ -113,7 +167,6 @@ static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
 {
     struct uacpi_rxsdt *rxsdt;
     uacpi_size i, entry_bytes, map_len = sizeof(*rxsdt);
-    uacpi_phys_addr entry_addr;
     uacpi_status ret;
 
     rxsdt = uacpi_kernel_map(rxsdt_addr, map_len);
@@ -152,12 +205,19 @@ static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
         if (!entry_phys_addr_large)
             continue;
 
-        entry_addr = uacpi_truncate_phys_addr_with_warn(entry_phys_addr_large);
+        if (uacpi_unlikely(!table_address_fits(entry_phys_addr_large))) {
+            uacpi_warn(
+                "skipping table at 0x%016"UACPI_PRIX64": outside of the "
+                "physical address space", UACPI_FMT64(entry_phys_addr_large)
+            );
+            continue;
+        }
+
         ret = uacpi_table_install_physical_with_origin(
-            entry_addr, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_NULL
+            (uacpi_phys_addr)entry_phys_addr_large,
+            UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, UACPI_NULL
         );
-        if (uacpi_unlikely(ret != UACPI_STATUS_OK &&
-                           ret != UACPI_STATUS_OVERRIDDEN))
+        if (uacpi_unlikely(firmware_table_install_failed(ret)))
             goto error_out;
     }
 
@@ -166,6 +226,26 @@ static uacpi_status initialize_from_rxsdt(uacpi_phys_addr rxsdt_addr,
 error_out:
     uacpi_kernel_unmap(rxsdt, map_len);
     return ret;
+}
+
+static uacpi_bool rsdp_has_usable_xsdt(const struct acpi_rsdp *rsdp)
+{
+    if (rsdp->revision <= 1)
+        return UACPI_FALSE;
+    if (!rsdp->xsdt_addr)
+        return UACPI_FALSE;
+    if (uacpi_check_flag(UACPI_FLAG_BAD_XSDT))
+        return UACPI_FALSE;
+
+    if (uacpi_unlikely(!table_address_fits(rsdp->xsdt_addr))) {
+        uacpi_warn(
+            "XSDT at 0x%016"UACPI_PRIX64" is outside of the physical address "
+            "space, using the RSDT", UACPI_FMT64(rsdp->xsdt_addr)
+        );
+        return UACPI_FALSE;
+    }
+
+    return UACPI_TRUE;
 }
 
 static uacpi_status initialize_from_rsdp(void)
@@ -188,10 +268,8 @@ static uacpi_status initialize_from_rsdp(void)
 
     dump_table_header(rsdp_phys, rsdp);
 
-    if (rsdp->revision > 1 && rsdp->xsdt_addr &&
-        !uacpi_check_flag(UACPI_FLAG_BAD_XSDT))
-    {
-        rxsdt = uacpi_truncate_phys_addr_with_warn(rsdp->xsdt_addr);
+    if (rsdp_has_usable_xsdt(rsdp)) {
+        rxsdt = (uacpi_phys_addr)rsdp->xsdt_addr;
         rxsdt_entry_size = 8;
     } else {
         rxsdt = (uacpi_phys_addr)rsdp->rsdt_addr;
@@ -267,9 +345,12 @@ static uacpi_iteration_decision warn_if_early_referenced(
     UACPI_UNUSED(user);
 
     if (uacpi_unlikely(tbl->reference_count != 0)) {
+        struct acpi_sdt_hdr printable_hdr;
+
+        uacpi_make_printable_table_header(&tbl->hdr, &printable_hdr);
         uacpi_warn(
             "table "UACPI_PRI_TBL_HDR" (%zu) still has %d early reference(s)!",
-            UACPI_FMT_TBL_HDR(&tbl->hdr), idx, tbl->reference_count
+            UACPI_FMT_TBL_HDR(&printable_hdr), idx, tbl->reference_count
         );
     }
 
@@ -329,14 +410,14 @@ uacpi_status uacpi_initialize_tables(void)
             uacpi_status ret;
 
             ret = table_install_physical_with_origin_unlocked(
-                fadt->x_firmware_ctrl, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
-                ACPI_FACS_SIGNATURE, &tbl
+                (uacpi_phys_addr)fadt->x_firmware_ctrl,
+                UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL, ACPI_FACS_SIGNATURE, &tbl
             );
-            if (uacpi_unlikely(ret != UACPI_STATUS_OK &&
-                               ret != UACPI_STATUS_OVERRIDDEN))
+            if (uacpi_unlikely(firmware_table_install_failed(ret)))
                 return ret;
 
-            g_uacpi_rt_ctx.facs = tbl.ptr;
+            if (ret != UACPI_STATUS_DENIED)
+                g_uacpi_rt_ctx.facs = tbl.ptr;
         }
     }
 
@@ -410,6 +491,7 @@ out:
 }
 
 static uacpi_status initialize_fadt(const void*);
+static uacpi_status install_dsdt(void);
 
 static uacpi_u8 table_checksum(void *table, uacpi_size size)
 {
@@ -437,6 +519,7 @@ uacpi_status uacpi_verify_table_checksum(
     if (uacpi_unlikely(csum != 0)) {
         enum uacpi_log_level lvl = UACPI_LOG_WARN;
         struct acpi_sdt_hdr *hdr = table;
+        struct acpi_sdt_hdr printable_hdr;
 
         if (out_flags != UACPI_NULL)
             *out_flags |= UACPI_TABLE_CSUM_BAD;
@@ -446,9 +529,10 @@ uacpi_status uacpi_verify_table_checksum(
             lvl = UACPI_LOG_ERROR;
         }
 
+        uacpi_make_printable_table_header(hdr, &printable_hdr);
         uacpi_log_lvl(
             lvl, "invalid table "UACPI_PRI_TBL_HDR" checksum %d!",
-            UACPI_FMT_TBL_HDR(hdr), csum
+            UACPI_FMT_TBL_HDR(&printable_hdr), csum
         );
     }
 
@@ -473,16 +557,18 @@ uacpi_status uacpi_check_table_signature(void *table, const uacpi_char *expect)
     if (!uacpi_signatures_match(table, expect)) {
         enum uacpi_log_level lvl = UACPI_LOG_WARN;
         struct acpi_sdt_hdr *hdr = table;
+        struct acpi_sdt_hdr printable_hdr;
 
         if (uacpi_check_flag(UACPI_FLAG_BAD_TBL_SIGNATURE_FATAL)) {
             ret = UACPI_STATUS_INVALID_SIGNATURE;
             lvl = UACPI_LOG_ERROR;
         }
 
+        uacpi_make_printable_table_header(hdr, &printable_hdr);
         uacpi_log_lvl(
             lvl,
             "invalid table "UACPI_PRI_TBL_HDR" signature (expected '%.4s')",
-            UACPI_FMT_TBL_HDR(hdr), expect
+            UACPI_FMT_TBL_HDR(&printable_hdr), expect
         );
     }
 
@@ -528,6 +614,8 @@ static uacpi_status get_external_table_header(
 
 static uacpi_status table_ref_unlocked(struct uacpi_installed_table *tbl)
 {
+    struct acpi_sdt_hdr printable_hdr;
+
     switch (tbl->reference_count) {
     case 0: {
         uacpi_status ret;
@@ -556,9 +644,10 @@ static uacpi_status table_ref_unlocked(struct uacpi_installed_table *tbl)
         break;
     }
     case 0xFFFF - 1:
+        uacpi_make_printable_table_header(&tbl->hdr, &printable_hdr);
         uacpi_warn(
             "too many references for "UACPI_PRI_TBL_HDR
-            ", mapping permanently", UACPI_FMT_TBL_HDR(&tbl->hdr)
+            ", mapping permanently", UACPI_FMT_TBL_HDR(&printable_hdr)
         );
         break;
     default:
@@ -572,11 +661,14 @@ static uacpi_status table_ref_unlocked(struct uacpi_installed_table *tbl)
 
 static uacpi_status table_unref_unlocked(struct uacpi_installed_table *tbl)
 {
+    struct acpi_sdt_hdr printable_hdr;
+
     switch (tbl->reference_count) {
     case 0:
+        uacpi_make_printable_table_header(&tbl->hdr, &printable_hdr);
         uacpi_warn(
             "tried to unref table "UACPI_PRI_TBL_HDR" with no references",
-            UACPI_FMT_TBL_HDR(&tbl->hdr)
+            UACPI_FMT_TBL_HDR(&printable_hdr)
         );
         return UACPI_STATUS_INVALID_ARGUMENT;
     case 1:
@@ -750,9 +842,20 @@ static uacpi_status verify_and_install_table(
     table->flags = flags;
     table->origin = origin;
 
+    if (is_fadt) {
+        ret = install_dsdt();
+        if (uacpi_unlikely_error(ret)) {
+            table_array_pop(&tables);
+            return ret;
+        }
+
+        fadt_available = UACPI_TRUE;
+    }
+
     if (out_table == UACPI_NULL)
         return UACPI_STATUS_OK;
 
+    table = table_array_at(&tables, idx);
     table->reference_count++;
     out_table->ptr = virt_addr;
     out_table->index = idx;
@@ -775,6 +878,14 @@ static uacpi_status handle_table_override(
         );
         return ret;
     case UACPI_TABLE_INSTALLATION_DISPOSITION_PHYSICAL_OVERRIDE:
+        if (uacpi_unlikely(!table_address_fits(address))) {
+            uacpi_error(
+                "override table at 0x%016"UACPI_PRIX64" is outside of the "
+                "physical address space", UACPI_FMT64(address)
+            );
+            return UACPI_STATUS_MAPPING_FAILED;
+        }
+
         return table_install_physical_with_origin_unlocked(
             (uacpi_phys_addr)address,
             UACPI_TABLE_ORIGIN_HOST_PHYSICAL,
@@ -792,7 +903,7 @@ static uacpi_status table_install_physical_with_origin_unlocked(
     const uacpi_char *expected_signature, uacpi_table *out_table
 )
 {
-    struct acpi_sdt_hdr hdr;
+    struct acpi_sdt_hdr hdr, printable_hdr;
     void *virt = UACPI_NULL;
     uacpi_status ret;
 
@@ -801,9 +912,10 @@ static uacpi_status table_install_physical_with_origin_unlocked(
         return ret;
 
     if (uacpi_unlikely(hdr.length < sizeof(struct acpi_sdt_hdr))) {
+        uacpi_make_printable_table_header(&hdr, &printable_hdr);
         uacpi_warn(
             "bogus table '%.4s' (0x%016"UACPI_PRIX64") size: %u bytes",
-            hdr.signature, UACPI_FMT64(phys), hdr.length
+            printable_hdr.signature, UACPI_FMT64(phys), hdr.length
         );
     }
 
@@ -830,17 +942,20 @@ static uacpi_status table_install_physical_with_origin_unlocked(
         case UACPI_TABLE_INSTALLATION_DISPOSITION_ALLOW:
             break;
         case UACPI_TABLE_INSTALLATION_DISPOSITION_DENY:
+            uacpi_make_printable_table_header(&hdr, &printable_hdr);
             uacpi_info(
                 "table '%.4s' (0x%016"UACPI_PRIX64") installation denied "
-                "by host", hdr.signature, UACPI_FMT64(phys)
+                "by host", printable_hdr.signature, UACPI_FMT64(phys)
             );
             ret = UACPI_STATUS_DENIED;
             goto out;
 
         default:
+            uacpi_make_printable_table_header(&hdr, &printable_hdr);
             uacpi_info(
                 "table '%.4s' (0x%016"UACPI_PRIX64") installation "
-                "overridden by host", hdr.signature, UACPI_FMT64(phys)
+                "overridden by host", printable_hdr.signature,
+                UACPI_FMT64(phys)
             );
 
             ret = handle_table_override(disposition, override, out_table);
@@ -859,7 +974,7 @@ out:
 
     if (virt != UACPI_NULL)
         uacpi_kernel_unmap(virt, hdr.length);
-    return UACPI_STATUS_OK;
+    return ret;
 }
 
 uacpi_status uacpi_table_install_physical_with_origin(
@@ -885,10 +1000,12 @@ static uacpi_status table_install_with_origin_unlocked(
 )
 {
     struct acpi_sdt_hdr *hdr = virt;
+    struct acpi_sdt_hdr printable_hdr;
 
     if (uacpi_unlikely(hdr->length < sizeof(struct acpi_sdt_hdr))) {
+        uacpi_make_printable_table_header(hdr, &printable_hdr);
         uacpi_error("invalid table '%.4s' (%p) size: %u",
-                    hdr->signature, virt, hdr->length);
+                    printable_hdr.signature, virt, hdr->length);
         return UACPI_STATUS_INVALID_TABLE_LENGTH;
     }
 
@@ -904,17 +1021,20 @@ static uacpi_status table_install_with_origin_unlocked(
         case UACPI_TABLE_INSTALLATION_DISPOSITION_ALLOW:
             break;
         case UACPI_TABLE_INSTALLATION_DISPOSITION_DENY:
+            uacpi_make_printable_table_header(hdr, &printable_hdr);
             uacpi_info(
                 "table "UACPI_PRI_TBL_HDR" installation denied by host",
-                UACPI_FMT_TBL_HDR(hdr)
+                UACPI_FMT_TBL_HDR(&printable_hdr)
             );
             return UACPI_STATUS_DENIED;
 
         default: {
             uacpi_status ret;
+
+            uacpi_make_printable_table_header(hdr, &printable_hdr);
             uacpi_info(
                 "table "UACPI_PRI_TBL_HDR" installation overridden by host",
-                UACPI_FMT_TBL_HDR(hdr)
+                UACPI_FMT_TBL_HDR(&printable_hdr)
             );
 
             ret = handle_table_override(disposition, override, out_table);
@@ -1206,6 +1326,7 @@ static uacpi_status table_ctl(uacpi_size idx, struct table_ctl_request *req)
 {
     uacpi_status ret;
     struct uacpi_installed_table *tbl;
+    struct acpi_sdt_hdr printable_hdr;
 
     ENSURE_TABLES_ONLINE();
 
@@ -1232,9 +1353,10 @@ static uacpi_status table_ctl(uacpi_size idx, struct table_ctl_request *req)
         uacpi_u8 mask = req->expect_set;
 
         if (uacpi_unlikely((tbl->flags & mask) != mask)) {
+            uacpi_make_printable_table_header(&tbl->hdr, &printable_hdr);
             uacpi_error(
                 "unexpected table '%.4s' flags %02X, expected %02X to be set",
-                tbl->hdr.signature, tbl->flags, mask
+                printable_hdr.signature, tbl->flags, mask
             );
             ret = UACPI_STATUS_INVALID_ARGUMENT;
             goto out;
@@ -1245,9 +1367,10 @@ static uacpi_status table_ctl(uacpi_size idx, struct table_ctl_request *req)
         uacpi_u8 mask = req->expect_clear;
 
         if (uacpi_unlikely((tbl->flags & mask) != 0)) {
+            uacpi_make_printable_table_header(&tbl->hdr, &printable_hdr);
             uacpi_error(
                 "unexpected table '%.4s' flags %02X, expected %02X "
-                "to be clear", tbl->hdr.signature, tbl->flags, mask
+                "to be clear", printable_hdr.signature, tbl->flags, mask
             );
             ret = UACPI_STATUS_ALREADY_EXISTS;
             goto out;
@@ -1397,12 +1520,13 @@ static void fadt_ensure_correct_revision(struct acpi_fadt *fadt)
     }
 }
 
-static void gas_init_system_io(
-    struct acpi_gas *gas, uacpi_u64 address, uacpi_u8 byte_size
+static void gas_init(
+    struct acpi_gas *gas, uacpi_u8 address_space_id, uacpi_u64 address,
+    uacpi_u8 byte_size
 )
 {
     gas->address = address;
-    gas->address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_IO;
+    gas->address_space_id = address_space_id;
     gas->register_bit_width = UACPI_MIN(255, byte_size * 8);
     gas->register_bit_offset = 0;
     gas->access_size = 0;
@@ -1410,8 +1534,10 @@ static void gas_init_system_io(
 
 
 struct register_description {
+    const uacpi_char *name;
     uacpi_size offset, xoffset;
     uacpi_size length_offset;
+    uacpi_u8 expected_bit_width;
 };
 
 #define fadt_offset(field) uacpi_offsetof(struct acpi_fadt, field)
@@ -1422,41 +1548,55 @@ struct register_description {
  */
 static struct register_description fadt_registers[] = {
     {
+        .name = "PM1a_EVT_BLK",
         .offset = fadt_offset(pm1a_evt_blk),
         .xoffset = fadt_offset(x_pm1a_evt_blk),
         .length_offset = fadt_offset(pm1_evt_len),
+        .expected_bit_width = 32,
     },
     {
+        .name = "PM1b_EVT_BLK",
         .offset = fadt_offset(pm1b_evt_blk),
         .xoffset = fadt_offset(x_pm1b_evt_blk),
         .length_offset = fadt_offset(pm1_evt_len),
+        .expected_bit_width = 32,
     },
     {
+        .name = "PM1a_CNT_BLK",
         .offset = fadt_offset(pm1a_cnt_blk),
         .xoffset = fadt_offset(x_pm1a_cnt_blk),
         .length_offset = fadt_offset(pm1_cnt_len),
+        .expected_bit_width = 16,
     },
     {
+        .name = "PM1b_CNT_BLK",
         .offset = fadt_offset(pm1b_cnt_blk),
         .xoffset = fadt_offset(x_pm1b_cnt_blk),
         .length_offset = fadt_offset(pm1_cnt_len),
+        .expected_bit_width = 16,
     },
     {
+        .name = "PM2_CNT_BLK",
         .offset = fadt_offset(pm2_cnt_blk),
         .xoffset = fadt_offset(x_pm2_cnt_blk),
         .length_offset = fadt_offset(pm2_cnt_len),
+        .expected_bit_width = 8,
     },
     {
+        .name = "PM_TMR_BLK",
         .offset = fadt_offset(pm_tmr_blk),
         .xoffset = fadt_offset(x_pm_tmr_blk),
         .length_offset = fadt_offset(pm_tmr_len),
+        .expected_bit_width = 32,
     },
     {
+        .name = "GPE0_BLK",
         .offset = fadt_offset(gpe0_blk),
         .xoffset = fadt_offset(x_gpe0_blk),
         .length_offset = fadt_offset(gpe0_blk_len),
     },
     {
+        .name = "GPE1_BLK",
         .offset = fadt_offset(gpe1_blk),
         .xoffset = fadt_offset(x_gpe1_blk),
         .length_offset = fadt_offset(gpe1_blk_len),
@@ -1466,6 +1606,31 @@ static struct register_description fadt_registers[] = {
 static void *fadt_relative(uacpi_size offset)
 {
     return ((uacpi_u8*)&g_uacpi_rt_ctx.fadt) + offset;
+}
+
+/*
+ * Some firmware reports wrong widths for the PM registers, e.g. 8 bits for
+ * PM1_CNT, which can't hold SLP_TYP and SLP_EN. Every bit the specification
+ * defines for them fits in the expected width, so use that instead.
+ */
+static void ensure_expected_bit_width(
+    const struct register_description *desc, struct acpi_gas *gas
+)
+{
+    if (!gas->address)
+        return;
+
+    if (!desc->expected_bit_width)
+        return;
+
+    if (gas->register_bit_width == desc->expected_bit_width)
+        return;
+
+    uacpi_warn(
+        "FADT %s has unexpected bit width %u, using %u instead",
+        desc->name, gas->register_bit_width, desc->expected_bit_width
+    );
+    gas->register_bit_width = desc->expected_bit_width;
 }
 
 static void convert_registers_to_gas(void)
@@ -1483,10 +1648,10 @@ static void convert_registers_to_gas(void)
         length = *(uacpi_u8*)fadt_relative(desc->length_offset);
         gas = fadt_relative(desc->xoffset);
 
-        if (gas->address)
-            continue;
+        if (!gas->address)
+            gas_init(gas, UACPI_ADDRESS_SPACE_SYSTEM_IO, legacy_addr, length);
 
-        gas_init_system_io(gas, legacy_addr, length);
+        ensure_expected_bit_width(desc, gas);
     }
 }
 
@@ -1503,8 +1668,10 @@ static void split_one_block(
     byte_length = src->register_bit_width / 8;
     byte_length /= 2;
 
-    gas_init_system_io(dst0, src->address, byte_length);
-    gas_init_system_io(dst1, src->address + byte_length, byte_length);
+    gas_init(dst0, src->address_space_id, src->address, byte_length);
+    gas_init(
+        dst1, src->address_space_id, src->address + byte_length, byte_length
+    );
 }
 
 static void split_event_blocks(void)
@@ -1524,7 +1691,6 @@ static void split_event_blocks(void)
 
 static uacpi_status initialize_fadt(const void *virt)
 {
-    uacpi_status ret;
     struct acpi_fadt *fadt = &g_uacpi_rt_ctx.fadt;
     const struct acpi_sdt_hdr *hdr = virt;
 
@@ -1555,14 +1721,15 @@ static uacpi_status initialize_fadt(const void *virt)
     if (!fadt->x_dsdt)
         fadt->x_dsdt = fadt->dsdt;
 
-    if (fadt->x_dsdt) {
-        ret = table_install_physical_with_origin_unlocked(
-            fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
-            ACPI_DSDT_SIGNATURE, UACPI_NULL
-        );
-        if (uacpi_unlikely(ret != UACPI_STATUS_OK &&
-                           ret != UACPI_STATUS_OVERRIDDEN))
-            return ret;
+    if (uacpi_unlikely(!table_address_fits(fadt->x_dsdt))) {
+        if (fadt->dsdt) {
+            uacpi_warn(
+                "X_DSDT 0x%016"UACPI_PRIX64" is outside of the physical "
+                "address space, using DSDT 0x%08X",
+                UACPI_FMT64(fadt->x_dsdt), fadt->dsdt
+            );
+            fadt->x_dsdt = fadt->dsdt;
+        }
     }
 
     /*
@@ -1577,6 +1744,14 @@ static uacpi_status initialize_fadt(const void *virt)
     if (fadt->firmware_ctrl)
         fadt->x_firmware_ctrl = fadt->firmware_ctrl;
 
+    if (uacpi_unlikely(!table_address_fits(fadt->x_firmware_ctrl))) {
+        uacpi_warn(
+            "FACS at 0x%016"UACPI_PRIX64" is outside of the physical address "
+            "space, ignoring it", UACPI_FMT64(fadt->x_firmware_ctrl)
+        );
+        fadt->x_firmware_ctrl = 0;
+    }
+
     if (!uacpi_is_hardware_reduced()) {
         convert_registers_to_gas();
 #ifndef UACPI_BAREBONES_MODE
@@ -1584,7 +1759,32 @@ static uacpi_status initialize_fadt(const void *virt)
 #endif
     }
 
-    fadt_available = true;
+    return UACPI_STATUS_OK;
+}
+
+static uacpi_status install_dsdt(void)
+{
+    uacpi_status ret;
+    struct acpi_fadt *fadt = &g_uacpi_rt_ctx.fadt;
+
+    if (!fadt->x_dsdt)
+        return UACPI_STATUS_OK;
+
+    if (uacpi_unlikely(!table_address_fits(fadt->x_dsdt))) {
+        uacpi_error(
+            "DSDT at 0x%016"UACPI_PRIX64" is outside of the physical address "
+            "space", UACPI_FMT64(fadt->x_dsdt)
+        );
+        return UACPI_STATUS_MAPPING_FAILED;
+    }
+
+    ret = table_install_physical_with_origin_unlocked(
+        (uacpi_phys_addr)fadt->x_dsdt, UACPI_TABLE_ORIGIN_FIRMWARE_PHYSICAL,
+        ACPI_DSDT_SIGNATURE, UACPI_NULL
+    );
+    if (uacpi_unlikely(firmware_table_install_failed(ret)))
+        return ret;
+
     return UACPI_STATUS_OK;
 }
 
@@ -1606,6 +1806,7 @@ uacpi_status uacpi_for_each_subtable(
 {
     void *cursor;
     size_t bytes_left;
+    struct acpi_sdt_hdr printable_hdr;
 
     cursor = UACPI_PTR_ADD(hdr, hdr_size);
     bytes_left = hdr->length - hdr_size;
@@ -1618,9 +1819,10 @@ uacpi_status uacpi_for_each_subtable(
 
         if (uacpi_unlikely(subtable_hdr->length > bytes_left ||
                            subtable_hdr->length < sizeof(*subtable_hdr))) {
+            uacpi_make_printable_table_header(hdr, &printable_hdr);
             uacpi_error(
                 "corrupted '%.4s' subtable length: %u (%zu bytes left)",
-                hdr->signature, subtable_hdr->length, bytes_left
+                printable_hdr.signature, subtable_hdr->length, bytes_left
             );
             return UACPI_STATUS_INVALID_TABLE_LENGTH;
         }
@@ -1639,9 +1841,10 @@ uacpi_status uacpi_for_each_subtable(
     }
 
     if (uacpi_unlikely(bytes_left != 0)) {
+        uacpi_make_printable_table_header(hdr, &printable_hdr);
         uacpi_warn(
             "found %zu stray bytes in table '%.4s'",
-            bytes_left, hdr->signature
+            bytes_left, printable_hdr.signature
         );
     }
 

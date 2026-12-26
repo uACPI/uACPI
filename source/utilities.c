@@ -171,6 +171,14 @@ static uacpi_bool is_char(uacpi_char c, enum char_type type)
     return (ascii_map[(uacpi_u8)c] & type) == type;
 }
 
+uacpi_bool uacpi_is_printable_char(uacpi_char c)
+{
+    if (is_char(c, CHAR_TYPE_CONTROL))
+        return UACPI_FALSE;
+
+    return ascii_map[(uacpi_u8)c] != 0;
+}
+
 static uacpi_char to_lower(uacpi_char c)
 {
     if (is_char(c, CHAR_TYPE_UPPER))
@@ -237,7 +245,7 @@ uacpi_status uacpi_string_to_integer(
 {
     uacpi_status ret = UACPI_STATUS_INVALID_ARGUMENT;
     uacpi_bool negative = UACPI_FALSE;
-    uacpi_u64 next, value = 0;
+    uacpi_u64 next, remainder, value = 0;
     uacpi_char c = '\0';
 
     while (consume_if(&str, &max_chars, CHAR_TYPE_SPACE));
@@ -275,7 +283,7 @@ uacpi_status uacpi_string_to_integer(
         }
 
         next = (value * base) + next;
-        if ((next / base) != value) {
+        if (UACPI_ARCH_DIV64(next, base, &remainder) != value) {
             value = 0xFFFFFFFFFFFFFFFF;
             goto out;
         }
