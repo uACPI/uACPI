@@ -258,16 +258,13 @@ static uacpi_size extra_size_for_resource_source(
     uacpi_size base_size, uacpi_size reported_size
 )
 {
-    uacpi_size string_length;
-
     if (reported_size <= base_size)
         return 0;
 
     /*
      * The remainder of the descriptor minus the resource index field
      */
-    string_length = (reported_size - base_size) - 1;
-    return UACPI_ALIGN_UP(string_length, sizeof(void*), uacpi_size);
+    return (reported_size - base_size) - 1;
 }
 
 static uacpi_size size_for_aml_resource_source(
