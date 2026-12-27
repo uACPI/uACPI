@@ -318,9 +318,7 @@ static uacpi_status lock_field_unit_transaction(
     uacpi_shareable_ref(field);
 
     if (field_unit_needs_global_lock(field)) {
-        ret = uacpi_acquire_aml_mutex(
-            g_uacpi_rt_ctx.global_lock_mutex, 0xFFFF
-        );
+        ret = uacpi_mutex_acquire(g_uacpi_rt_ctx.global_lock_mutex, 0xFFFF);
         if (uacpi_unlikely_error(ret))
             goto out_unref;
 
@@ -352,7 +350,7 @@ static uacpi_status lock_field_unit_transaction(
 
 out_unlock_gl:
     if (state->global_lock_taken)
-        uacpi_release_aml_mutex(g_uacpi_rt_ctx.global_lock_mutex);
+        uacpi_mutex_release(g_uacpi_rt_ctx.global_lock_mutex);
 out_unref:
     uacpi_field_unit_unref(field);
     return ret;
@@ -366,7 +364,7 @@ static void unlock_field_unit_transaction(
         uacpi_release_opregion_lock();
 
     if (state->global_lock_taken)
-        uacpi_release_aml_mutex(g_uacpi_rt_ctx.global_lock_mutex);
+        uacpi_mutex_release(g_uacpi_rt_ctx.global_lock_mutex);
 
     uacpi_field_unit_unref(field);
 }

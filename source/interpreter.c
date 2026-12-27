@@ -253,9 +253,9 @@ static uacpi_status held_mutexes_array_remove_and_release(
     }
 
     if (mode == RELEASE_MODE_FORCE_ALL) {
-        uacpi_release_aml_mutex_depth(mutex, item->depth);
+        uacpi_mutex_release_depth(mutex, item->depth);
     } else {
-        uacpi_release_aml_mutex(mutex);
+        uacpi_mutex_release(mutex);
         if (--item->depth > 0)
             return UACPI_STATUS_OK;
     }
@@ -4104,7 +4104,7 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
 
         held = held_mutexes_array_find(&ctx->held_mutexes, obj->mutex);
         if (held != UACPI_NULL) {
-            ret = uacpi_acquire_aml_mutex(obj->mutex, timeout);
+            ret = uacpi_mutex_acquire(obj->mutex, timeout);
             if (uacpi_likely_success(ret)) {
                 held->depth++;
                 *return_value = 0;
@@ -4120,11 +4120,11 @@ static uacpi_status handle_mutex_ctl(struct execution_context *ctx)
          */
         uacpi_object_ref(obj);
 
-        ret = uacpi_acquire_aml_mutex(obj->mutex, timeout);
+        ret = uacpi_mutex_acquire(obj->mutex, timeout);
         if (uacpi_likely_success(ret)) {
             ret = held_mutexes_array_push(&ctx->held_mutexes, obj->mutex);
             if (uacpi_unlikely_error(ret)) {
-                uacpi_release_aml_mutex(obj->mutex);
+                uacpi_mutex_release(obj->mutex);
                 uacpi_object_unref(obj);
                 return ret;
             }
@@ -5038,19 +5038,19 @@ static uacpi_status enter_method(
 
     held = held_mutexes_array_find(&ctx->held_mutexes, method->mutex);
     if (held != UACPI_NULL) {
-        ret = uacpi_acquire_aml_mutex(method->mutex, 0xFFFF);
+        ret = uacpi_mutex_acquire(method->mutex, 0xFFFF);
         if (uacpi_unlikely_error(ret))
             return ret;
 
         held->depth++;
     } else {
-        ret = uacpi_acquire_aml_mutex(method->mutex, 0xFFFF);
+        ret = uacpi_mutex_acquire(method->mutex, 0xFFFF);
         if (uacpi_unlikely_error(ret))
             return ret;
 
         ret = held_mutexes_array_push(&ctx->held_mutexes, method->mutex);
         if (uacpi_unlikely_error(ret)) {
-            uacpi_release_aml_mutex(method->mutex);
+            uacpi_mutex_release(method->mutex);
             return ret;
         }
     }

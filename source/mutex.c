@@ -205,14 +205,12 @@ out:
     return ret;
 }
 
-uacpi_status uacpi_acquire_aml_mutex(uacpi_mutex *mutex, uacpi_u16 timeout)
+uacpi_status uacpi_mutex_acquire(uacpi_mutex *mutex, uacpi_u16 timeout)
 {
     return acquire_aml_mutex(mutex, timeout, ACQUIRE_FROM_AML);
 }
 
-uacpi_status uacpi_release_aml_mutex_depth(
-    uacpi_mutex *mutex, uacpi_u16 count
-)
+uacpi_status uacpi_mutex_release_depth(uacpi_mutex *mutex, uacpi_u16 count)
 {
     if (uacpi_unlikely(count == 0 || count > mutex->depth))
         return UACPI_STATUS_INVALID_ARGUMENT;
@@ -230,9 +228,9 @@ uacpi_status uacpi_release_aml_mutex_depth(
     return UACPI_STATUS_OK;
 }
 
-uacpi_status uacpi_release_aml_mutex(uacpi_mutex *mutex)
+uacpi_status uacpi_mutex_release(uacpi_mutex *mutex)
 {
-    return uacpi_release_aml_mutex_depth(mutex, 1);
+    return uacpi_mutex_release_depth(mutex, 1);
 }
 
 uacpi_status uacpi_acquire_global_lock(uacpi_u16 timeout, uacpi_u32 *out_seq)
@@ -269,7 +267,7 @@ uacpi_status uacpi_release_global_lock(uacpi_u32 seq)
         return UACPI_STATUS_INVALID_ARGUMENT;
 
     g_uacpi_rt_ctx.global_lock_public_depth--;
-    return uacpi_release_aml_mutex(mutex);
+    return uacpi_mutex_release(mutex);
 }
 
 uacpi_status uacpi_recursive_lock_init(struct uacpi_recursive_lock *lock)
