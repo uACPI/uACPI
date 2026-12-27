@@ -501,7 +501,8 @@ uacpi_status uacpi_eval_cid(
                     "%.4s._CID: empty EISA ID string (sub-object %zu)",
                     name.text, i
                 );
-                return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+                ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+                goto out;
             }
 
             size += buf_size;
@@ -512,7 +513,8 @@ uacpi_status uacpi_eval_cid(
                     "%.4s._CID: buffer size overflow (+ %zu)",
                     name.text, buf_size
                 );
-                return UACPI_STATUS_AML_BAD_ENCODING;
+                ret = UACPI_STATUS_AML_BAD_ENCODING;
+                goto out;
             }
 
             break;
@@ -529,14 +531,17 @@ uacpi_status uacpi_eval_cid(
                 name.text, i,
                 uacpi_object_type_to_string(object->type)
             );
-            return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+            ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+            goto out;
         }
         }
     }
 
     list = uacpi_kernel_alloc(size);
-    if (uacpi_unlikely(list == UACPI_NULL))
-        return UACPI_STATUS_OUT_OF_MEMORY;
+    if (uacpi_unlikely(list == UACPI_NULL)) {
+        ret = UACPI_STATUS_OUT_OF_MEMORY;
+        goto out;
+    }
     list->num_ids = num_ids;
     list->size = size - sizeof(uacpi_pnp_id_list);
 
@@ -569,8 +574,10 @@ uacpi_status uacpi_eval_cid(
         id_buffer += id->size;
     }
 
-    uacpi_object_unref(cid_ret);
     *out_list = list;
+
+out:
+    uacpi_object_unref(cid_ret);
     return ret;
 }
 
