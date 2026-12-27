@@ -6798,7 +6798,8 @@ out:
     if (ctx->ret != UACPI_NULL) {
         uacpi_object *ret_obj = UACPI_NULL;
 
-        if (ctx->ret->type != UACPI_OBJECT_UNINITIALIZED) {
+        if (uacpi_likely_success(ret) &&
+            ctx->ret->type != UACPI_OBJECT_UNINITIALIZED) {
             ret_obj = ctx->ret;
             uacpi_object_ref(ret_obj);
         }
