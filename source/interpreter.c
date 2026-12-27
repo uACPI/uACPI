@@ -1218,10 +1218,10 @@ static uacpi_status handle_arg_or_local(
             return UACPI_STATUS_OUT_OF_MEMORY;
 
         *src = uacpi_create_internal_reference(kind, default_value);
+        uacpi_object_unref(default_value);
+
         if (uacpi_unlikely(*src == UACPI_NULL))
             return UACPI_STATUS_OUT_OF_MEMORY;
-
-        uacpi_object_unref(default_value);
     }
 
     dst = item_array_last(&ctx->cur_op_ctx->items);
