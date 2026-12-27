@@ -152,6 +152,8 @@ uacpi_bool uacpi_package_fill(
     return UACPI_TRUE;
 }
 
+static void free_package(uacpi_handle handle);
+
 static uacpi_bool package_alloc(
     uacpi_object *obj, uacpi_size initial_size,
     enum uacpi_prealloc_objects prealloc
@@ -166,7 +168,7 @@ static uacpi_bool package_alloc(
     uacpi_shareable_init(pkg);
 
     if (uacpi_unlikely(!uacpi_package_fill(pkg, initial_size, prealloc))) {
-        uacpi_free(pkg, sizeof(*pkg));
+        free_package(pkg);
         return UACPI_FALSE;
     }
 
