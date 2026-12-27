@@ -1345,8 +1345,6 @@ uacpi_status uacpi_object_assign_package(
                                       UACPI_PREALLOC_OBJECTS_NO)))
         return UACPI_STATUS_OUT_OF_MEMORY;
 
-    obj->type = UACPI_OBJECT_PACKAGE;
-
     for (i = 0; i < in.count; ++i) {
         tmp_obj.package->objects[i] = in.objects[i];
         uacpi_object_ref(tmp_obj.package->objects[i]);
