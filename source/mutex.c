@@ -270,6 +270,81 @@ uacpi_status uacpi_release_global_lock(uacpi_u32 seq)
     return uacpi_mutex_release(mutex);
 }
 
+static uacpi_status get_mutex_at_node(
+    const uacpi_namespace_node *node, uacpi_mutex **out_mutex
+)
+{
+    uacpi_status ret;
+    uacpi_object *obj;
+
+    ret = uacpi_namespace_read_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    obj = uacpi_namespace_node_get_object_typed(node, UACPI_OBJECT_MUTEX_BIT);
+    if (uacpi_unlikely(obj == UACPI_NULL)) {
+        ret = UACPI_STATUS_INVALID_ARGUMENT;
+        goto out;
+    }
+
+    *out_mutex = obj->mutex;
+    uacpi_shareable_ref(*out_mutex);
+
+out:
+    uacpi_namespace_read_unlock();
+    return ret;
+}
+
+uacpi_status uacpi_acquire_aml_mutex(
+    uacpi_namespace_node *node, uacpi_u16 timeout
+)
+{
+    uacpi_status ret;
+    uacpi_mutex *mutex;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    ret = get_mutex_at_node(node, &mutex);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    ret = acquire_aml_mutex(mutex, timeout, ACQUIRE_FROM_CLIENT);
+    if (ret != UACPI_STATUS_OK) {
+        uacpi_mutex_unref(mutex);
+        return ret;
+    }
+
+    mutex->public_depth++;
+    return UACPI_STATUS_OK;
+}
+
+uacpi_status uacpi_release_aml_mutex(uacpi_namespace_node *node)
+{
+    uacpi_status ret;
+    uacpi_mutex *mutex;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    ret = get_mutex_at_node(node, &mutex);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    if (uacpi_unlikely(!uacpi_this_thread_owns_aml_mutex(mutex) ||
+                       mutex->public_depth == 0)) {
+        ret = UACPI_STATUS_INVALID_ARGUMENT;
+        goto out;
+    }
+
+    mutex->public_depth--;
+    ret = uacpi_mutex_release(mutex);
+
+    uacpi_mutex_unref(mutex);
+
+out:
+    uacpi_mutex_unref(mutex);
+    return ret;
+}
+
 uacpi_status uacpi_recursive_lock_init(struct uacpi_recursive_lock *lock)
 {
     lock->mutex = uacpi_create_native_mutex();

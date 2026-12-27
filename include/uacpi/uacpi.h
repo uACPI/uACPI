@@ -277,6 +277,22 @@ UACPI_ALWAYS_ERROR_FOR_REDUCED_HARDWARE(
 uacpi_status uacpi_acquire_global_lock(uacpi_u16 timeout, uacpi_u32 *out_seq);
 uacpi_status uacpi_release_global_lock(uacpi_u32 seq);
 
+/**
+ * Attempt to acquire the AML mutex at 'node' for 'timeout' milliseconds.
+ * 0xFFFF implies infinite wait.
+ *
+ * This allows synchronizing with AML that accesses the same hardware, e.g. via
+ * the mutexes returned by _DLM.
+ *
+ * The thread that holds the mutex, through an earlier call or through AML it is
+ * evaluating, may acquire it again without blocking. Every successful call must
+ * be matched by a uacpi_release_aml_mutex() on the same thread.
+ */
+uacpi_status uacpi_acquire_aml_mutex(
+    uacpi_namespace_node *node, uacpi_u16 timeout
+);
+uacpi_status uacpi_release_aml_mutex(uacpi_namespace_node *node);
+
 #endif // !UACPI_BAREBONES_MODE
 
 /**

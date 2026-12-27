@@ -54,6 +54,7 @@ typedef struct uacpi_mutex {
     uacpi_handle handle;
     uacpi_thread_id owner;
     uacpi_u16 depth;
+    uacpi_u16 public_depth;
     uacpi_u8 sync_level;
 } uacpi_mutex;
 
