@@ -1241,8 +1241,8 @@ uacpi_status uacpi_object_get_dereferenced(
 {
     TYPE_CHECK_USER_OBJ(obj, UACPI_OBJECT_REFERENCE_BIT);
 
-    *out = obj->inner_object;
-    uacpi_shareable_ref(*out);
+    *out = uacpi_unwrap_internal_reference(obj->inner_object);
+    uacpi_object_ref(*out);
 
     return UACPI_STATUS_OK;
 }
