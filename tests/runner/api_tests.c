@@ -1392,6 +1392,170 @@ void test_global_lock_nesting(void)
     work_threads_stop();
 }
 
+struct mutex_api_probe_ctx {
+    uacpi_namespace_node *node;
+    uacpi_status acquire_st;
+    uacpi_status release_st;
+};
+
+static void mutex_api_probe_thread(void *opaque)
+{
+    struct mutex_api_probe_ctx *ctx = opaque;
+
+    ctx->release_st = uacpi_release_aml_mutex(ctx->node);
+
+    ctx->acquire_st = uacpi_acquire_aml_mutex(ctx->node, 0);
+    if (ctx->acquire_st == UACPI_STATUS_OK)
+        ensure_ok_status(uacpi_release_aml_mutex(ctx->node));
+}
+
+static void expect_aml_mutex_held(uacpi_namespace_node *node, bool held)
+{
+    struct mutex_api_probe_ctx ctx = { 0 };
+    uacpi_status expected_st;
+    thread_t thread;
+
+    ctx.node = node;
+    thread_create(&thread, mutex_api_probe_thread, &ctx);
+    thread_join(&thread);
+
+    expected_st = held ? UACPI_STATUS_TIMEOUT : UACPI_STATUS_OK;
+    if (ctx.acquire_st != expected_st) {
+        error("expected acquiring the mutex to return '%s', got '%s'",
+              uacpi_status_to_string(expected_st),
+              uacpi_status_to_string(ctx.acquire_st));
+    }
+
+    if (ctx.release_st != UACPI_STATUS_INVALID_ARGUMENT)
+        error("released a mutex that the thread wasn't holding");
+
+    if (probe_aml_mutex_from_other_thread() == held)
+        error("AML disagrees on whether the mutex is held");
+}
+
+static void expect_release_fails(uacpi_namespace_node *node)
+{
+    if (uacpi_release_aml_mutex(node) != UACPI_STATUS_INVALID_ARGUMENT)
+        error("released a mutex too many times");
+}
+
+static uacpi_status mutex_api_handler(uacpi_region_op op, uacpi_handle op_data)
+{
+    uacpi_region_rw_data *rw = op_data;
+    uacpi_namespace_node *node;
+
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ:
+        break;
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+
+    node = rw->handler_context;
+
+    expect_release_fails(node);
+    expect_aml_mutex_held(node, true);
+
+    ensure_ok_status(uacpi_acquire_aml_mutex(node, 0));
+    ensure_ok_status(uacpi_release_aml_mutex(node));
+
+    expect_release_fails(node);
+    expect_aml_mutex_held(node, true);
+
+    rw->value = 0xA5;
+    return UACPI_STATUS_OK;
+}
+
+static uacpi_namespace_node *get_mutex_from_dlm(void)
+{
+    uacpi_namespace_node *dev, *node;
+    uacpi_object *dlm;
+    uacpi_object_array locks, info;
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DEV0", &dev));
+    ensure_ok_status(uacpi_eval_simple_package(dev, "_DLM", &dlm));
+
+    ensure_ok_status(uacpi_object_get_package(dlm, &locks));
+    ensure_ok_status(uacpi_object_get_package(locks.objects[0], &info));
+    ensure_ok_status(uacpi_object_resolve_as_aml_namepath(
+        info.objects[0], dev, &node
+    ));
+
+    uacpi_object_unref(dlm);
+    return node;
+}
+
+void test_aml_mutex_api(void)
+{
+    static const char *const nested_methods[] = {
+        "\\MTRY", "\\LEAK", "\\UREL"
+    };
+    uacpi_namespace_node *node, *gl_node, *dev;
+    uacpi_u64 val = 0;
+    size_t i;
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\_GL", &gl_node));
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DEV0", &dev));
+    node = get_mutex_from_dlm();
+
+    if (uacpi_acquire_aml_mutex(UACPI_NULL, 0) != UACPI_STATUS_INVALID_ARGUMENT)
+        error("acquired a NULL mutex");
+    if (uacpi_acquire_aml_mutex(dev, 0) != UACPI_STATUS_INVALID_ARGUMENT)
+        error("acquired a device");
+
+    expect_release_fails(node);
+    ensure_ok_status(uacpi_acquire_aml_mutex(node, 0xFFFF));
+    ensure_ok_status(uacpi_acquire_aml_mutex(node, 0));
+    ensure_ok_status(uacpi_release_aml_mutex(node));
+    ensure_ok_status(uacpi_release_aml_mutex(node));
+    expect_release_fails(node);
+
+    work_threads_start();
+
+    expect_aml_mutex_held(node, false);
+    ensure_ok_status(uacpi_acquire_aml_mutex(node, 0xFFFF));
+    ensure_ok_status(uacpi_acquire_aml_mutex(node, 0));
+    expect_aml_mutex_held(node, true);
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(nested_methods); i++) {
+        ensure_ok_status(uacpi_eval_simple_integer(
+            UACPI_NULL, nested_methods[i], &val
+        ));
+        if (!val)
+            error("%s failed to acquire the mutex", nested_methods[i]);
+        expect_aml_mutex_held(node, true);
+    }
+
+    ensure_ok_status(uacpi_release_aml_mutex(node));
+    expect_aml_mutex_held(node, true);
+    ensure_ok_status(uacpi_release_aml_mutex(node));
+    expect_aml_mutex_held(node, false);
+
+    ensure_ok_status(uacpi_install_address_space_handler(
+        uacpi_namespace_root(), (uacpi_address_space)0x82,
+        mutex_api_handler, node
+    ));
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\RHLD", &val));
+    if (val != 0xA5)
+        error("RHLD returned an unexpected value %"PRIu64, val);
+    expect_aml_mutex_held(node, false);
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        uacpi_namespace_root(), (uacpi_address_space)0x82, mutex_api_handler
+    ));
+
+    ensure_ok_status(uacpi_acquire_aml_mutex(gl_node, 0xFFFF));
+    if (probe_global_lock_from_other_thread(false, 0, NULL) !=
+        UACPI_STATUS_TIMEOUT)
+        error("other thread acquired held global lock");
+    ensure_ok_status(uacpi_release_aml_mutex(gl_node));
+    ensure_ok_status(probe_global_lock_from_other_thread(false, 0, NULL));
+
+    work_threads_stop();
+}
+
 #define DRAIN_ADDRESS_SPACE ((uacpi_address_space)0x83)
 
 struct ec_abba_ctx {

@@ -12,6 +12,7 @@ void test_mappings_above_4gib(void);
 void test_regions_of_4gib_or_more(void);
 void test_global_lock(void);
 void test_global_lock_nesting(void);
+void test_aml_mutex_api(void);
 void test_opregion_concurrency(void);
 void test_reg_opregions(void);
 void test_namespace_node_user_data(void);
