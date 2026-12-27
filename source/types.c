@@ -759,7 +759,7 @@ void uacpi_object_ref(uacpi_object *obj)
     }
 }
 
-static void free_chain(uacpi_object *obj)
+void uacpi_object_unref(uacpi_object *obj)
 {
     uacpi_object *next_obj = UACPI_NULL;
 
@@ -767,36 +767,12 @@ static void free_chain(uacpi_object *obj)
         if (obj->type == UACPI_OBJECT_REFERENCE)
             next_obj = obj->inner_object;
 
-        if (uacpi_shareable_refcount(obj) == 0)
+        if (uacpi_shareable_unref(obj) == 1)
             free_object(obj);
 
         obj = next_obj;
         next_obj = UACPI_NULL;
     }
-}
-
-void uacpi_object_unref(uacpi_object *obj)
-{
-    uacpi_object *this_obj = obj;
-
-    if (!obj)
-        return;
-
-    while (obj) {
-        if (uacpi_unlikely(uacpi_bugged_shareable(obj)))
-            return;
-
-        uacpi_shareable_unref(obj);
-
-        if (obj->type == UACPI_OBJECT_REFERENCE) {
-            obj = obj->inner_object;
-        } else {
-            obj = UACPI_NULL;
-        }
-    }
-
-    if (uacpi_shareable_refcount(this_obj) == 0)
-        free_chain(this_obj);
 }
 
 static uacpi_status buffer_alloc_and_store(
