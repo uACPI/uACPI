@@ -24,6 +24,34 @@ static void check_ok(uacpi_object **objects, uacpi_object_array *arr)
     uacpi_object_unref(objects[1]);
 }
 
+static void check_dereference_named_object(void)
+{
+    uacpi_object *ref, *obj;
+    uacpi_u64 value;
+    int i;
+
+    /*
+     * Dropping the references that we get must leave the ones that the
+     * namespace has alone, so do it more than once.
+     */
+    for (i = 0; i < 3; i++) {
+        ensure_ok_status(uacpi_eval_simple_typed(
+            UACPI_NULL, "\\RINT", UACPI_OBJECT_REFERENCE_BIT, &ref
+        ));
+        ensure_ok_status(uacpi_object_get_dereferenced(ref, &obj));
+        uacpi_object_unref(ref);
+
+        ensure_ok_status(uacpi_object_get_integer(obj, &value));
+        if (value != 0xCAFEBABE)
+            error("dereferenced an unexpected value %"PRIu64, value);
+        uacpi_object_unref(obj);
+    }
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\INTG", &value));
+    if (value != 0xCAFEBABE)
+        error("INTG has an unexpected value %"PRIu64, value);
+}
+
 void test_object_api(void)
 {
     uacpi_status st;
@@ -112,6 +140,8 @@ void test_object_api(void)
     uacpi_object_unref(pkg[2]);
 
     uacpi_object_unref(objects[0]);
+
+    check_dereference_named_object();
 }
 
 #define CHECK_VALUE(x, y) \

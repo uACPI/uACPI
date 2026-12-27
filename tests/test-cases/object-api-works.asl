@@ -8,6 +8,12 @@ DefinitionBlock ("x.aml", "SSDT", 1, "uTEST", "APITESTS", 0xF0F0F0F0)
         Return ("check-object-api-works")
     }
 
+    Name (INTG, 0xCAFEBABE)
+
+    Method (RINT) {
+        Return (RefOf (INTG))
+    }
+
     /*
      * Arg0 -> Expected case
      * Arg1 -> The actual value
