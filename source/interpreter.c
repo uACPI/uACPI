@@ -6393,8 +6393,10 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 behavior = UACPI_ASSIGN_BEHAVIOR_DEEP_COPY;
 
             ret = uacpi_object_assign(temp, item->obj, behavior);
-            if (uacpi_unlikely_error(ret))
+            if (uacpi_unlikely_error(ret)) {
+                uacpi_object_unref(temp);
                 break;
+            }
 
             uacpi_object_unref(item->obj);
             item->obj = temp;
