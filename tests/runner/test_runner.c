@@ -47,6 +47,10 @@ static const struct api_test {
     unsigned flags;
 } api_tests[] = {
     { "check-object-api-works", test_object_api, 0 },
+    {
+        "check-object-refs-with-threads",
+        test_object_refs_with_threads, 0
+    },
     { "check-address-spaces-work", test_address_spaces, 0 },
     { "check-global-lock-nesting", test_global_lock_nesting, 0 },
     { "check-opregion-concurrency", test_opregion_concurrency, 0 },

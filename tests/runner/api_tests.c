@@ -144,6 +144,79 @@ void test_object_api(void)
     check_dereference_named_object();
 }
 
+#define NUM_SHARED_OBJECTS 5000
+static uacpi_object *g_shared_objects[NUM_SHARED_OBJECTS];
+
+static void unref_shared_objects(void *opaque)
+{
+    size_t i;
+
+    UACPI_UNUSED(opaque);
+
+    for (i = 0; i < NUM_SHARED_OBJECTS; i++)
+        uacpi_object_unref(g_shared_objects[i]);
+}
+
+static void dereference_named_object(void *opaque)
+{
+    uacpi_object *ref, *obj;
+    size_t i;
+
+    UACPI_UNUSED(opaque);
+
+    for (i = 0; i < NUM_SHARED_OBJECTS; i++) {
+        ensure_ok_status(uacpi_eval_simple(UACPI_NULL, "\\RINT", &ref));
+        ensure_ok_status(uacpi_object_get_dereferenced(ref, &obj));
+        uacpi_object_unref(ref);
+        uacpi_object_unref(obj);
+    }
+}
+
+static void run_alongside_overwrites(void (*fn)(void*))
+{
+    thread_t thread;
+    size_t i;
+
+    thread_create(&thread, fn, NULL);
+    for (i = 0; i < NUM_SHARED_OBJECTS; i++)
+        ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\OVER"));
+    thread_join(&thread);
+}
+
+void test_object_refs_with_threads(void)
+{
+    uacpi_u64 value;
+    thread_t thread;
+    size_t i;
+
+    work_threads_start();
+
+    // Both threads drop the last two references to the same objects
+    for (i = 0; i < NUM_SHARED_OBJECTS; i++) {
+        g_shared_objects[i] = uacpi_object_create_integer(i);
+        uacpi_object_ref(g_shared_objects[i]);
+    }
+    thread_create(&thread, unref_shared_objects, NULL);
+    unref_shared_objects(NULL);
+    thread_join(&thread);
+
+
+    // AML overwrites the object that the references lead to
+    for (i = 0; i < NUM_SHARED_OBJECTS; i++) {
+        ensure_ok_status(uacpi_eval_simple(
+            UACPI_NULL, "\\RINT", &g_shared_objects[i]
+        ));
+    }
+    run_alongside_overwrites(unref_shared_objects);
+    run_alongside_overwrites(dereference_named_object);
+
+    ensure_ok_status(uacpi_eval_simple_integer(UACPI_NULL, "\\INTG", &value));
+    if (value != 1)
+        error("INTG has an unexpected value %"PRIu64, value);
+
+    work_threads_stop();
+}
+
 #define CHECK_VALUE(x, y) \
     if ((x) != (y))       \
         error("check at %d failed", __LINE__);
