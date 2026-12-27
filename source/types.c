@@ -1239,11 +1239,18 @@ uacpi_status uacpi_object_get_dereferenced(
     uacpi_object *obj, uacpi_object **out
 )
 {
+    uacpi_status ret;
+
     TYPE_CHECK_USER_OBJ(obj, UACPI_OBJECT_REFERENCE_BIT);
+
+    ret = uacpi_namespace_read_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
     *out = uacpi_unwrap_internal_reference(obj->inner_object);
     uacpi_object_ref(*out);
 
+    uacpi_namespace_read_unlock();
     return UACPI_STATUS_OK;
 }
 
