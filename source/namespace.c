@@ -729,51 +729,6 @@ uacpi_status uacpi_namespace_node_acquire_object(
     );
 }
 
-enum action {
-    ACTION_REACQUIRE,
-    ACTION_PUT,
-};
-
-static uacpi_status object_mutate_refcount(
-    uacpi_object *obj, void (*cb)(uacpi_object*)
-)
-{
-   uacpi_status ret = UACPI_STATUS_OK;
-
-    if (uacpi_likely(!uacpi_object_is(obj, UACPI_OBJECT_REFERENCE))) {
-        cb(obj);
-        return ret;
-    }
-
-    /*
-     * Reference objects must be (un)referenced under at least a read lock, as
-     * this requires walking down the entire reference chain and dropping each
-     * object ref-count by 1. This might race with the interpreter and
-     * object_replace_child in case an object in the chain is CopyObject'ed
-     * into.
-     */
-    ret = uacpi_namespace_read_lock();
-    if (uacpi_unlikely_error(ret))
-        return ret;
-
-    cb(obj);
-
-    uacpi_namespace_read_unlock();
-    return ret;
-}
-
-uacpi_status uacpi_namespace_node_reacquire_object(
-    uacpi_object *obj
-)
-{
-    return object_mutate_refcount(obj, uacpi_object_ref);
-}
-
-uacpi_status uacpi_namespace_node_release_object(uacpi_object *obj)
-{
-    return object_mutate_refcount(obj, uacpi_object_unref);
-}
-
 uacpi_object_name uacpi_namespace_node_name(const uacpi_namespace_node *node)
 {
     return node->name;

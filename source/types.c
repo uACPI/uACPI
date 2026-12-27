@@ -428,20 +428,14 @@ static void unref_chain_no_recurse(uacpi_object *obj, struct free_queue *queue)
 {
     uacpi_object *next_obj = UACPI_NULL;
 
-    while (obj) {
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            next_obj = obj->inner_object;
-
-        if (uacpi_shareable_unref(obj) > 1)
-            goto do_next;
-
+    while (obj && uacpi_shareable_unref(obj) == 1) {
         if (obj->type == UACPI_OBJECT_REFERENCE) {
+            next_obj = obj->inner_object;
             uacpi_free(obj, sizeof(*obj));
         } else {
             free_plain_no_recurse(obj, queue);
         }
 
-    do_next:
         obj = next_obj;
         next_obj = UACPI_NULL;
     }
@@ -733,42 +727,21 @@ static void free_object(uacpi_object *obj)
     uacpi_free(obj, sizeof(*obj));
 }
 
-static void make_chain_bugged(uacpi_object *obj)
-{
-    uacpi_warn("object refcount bug, marking chain @%p as bugged", obj);
-
-    while (obj) {
-        uacpi_make_shareable_bugged(obj);
-
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            obj = obj->inner_object;
-        else
-            obj = UACPI_NULL;
-    }
-}
-
 void uacpi_object_ref(uacpi_object *obj)
 {
-    while (obj) {
+    if (obj != UACPI_NULL)
         uacpi_shareable_ref(obj);
-
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            obj = obj->inner_object;
-        else
-            obj = UACPI_NULL;
-    }
 }
 
 void uacpi_object_unref(uacpi_object *obj)
 {
     uacpi_object *next_obj = UACPI_NULL;
 
-    while (obj) {
+    while (obj && uacpi_shareable_unref(obj) == 1) {
         if (obj->type == UACPI_OBJECT_REFERENCE)
             next_obj = obj->inner_object;
 
-        if (uacpi_shareable_unref(obj) == 1)
-            free_object(obj);
+        free_object(obj);
 
         obj = next_obj;
         next_obj = UACPI_NULL;
@@ -941,34 +914,17 @@ static uacpi_status assign_package(uacpi_object *dst, uacpi_object *src,
 
 void uacpi_object_attach_child(uacpi_object *parent, uacpi_object *child)
 {
-    uacpi_u32 refs_to_add;
-
     parent->inner_object = child;
-
-    if (uacpi_unlikely(uacpi_bugged_shareable(parent))) {
-        make_chain_bugged(child);
-        return;
-    }
-
-    refs_to_add = uacpi_shareable_refcount(parent);
-    while (refs_to_add--)
-        uacpi_object_ref(child);
+    uacpi_object_ref(child);
 }
 
 void uacpi_object_detach_child(uacpi_object *parent)
 {
-    uacpi_u32 refs_to_remove;
     uacpi_object *child;
 
     child = parent->inner_object;
     parent->inner_object = UACPI_NULL;
-
-    if (uacpi_unlikely(uacpi_bugged_shareable(parent)))
-        return;
-
-    refs_to_remove = uacpi_shareable_refcount(parent);
-    while (refs_to_remove--)
-        uacpi_object_unref(child);
+    uacpi_object_unref(child);
 }
 
 uacpi_object_type uacpi_object_get_type(uacpi_object *obj)

@@ -38,7 +38,7 @@ struct notification_ctx {
 
 static void free_notification_ctx(struct notification_ctx *ctx)
 {
-    uacpi_namespace_node_release_object(ctx->node_object);
+    uacpi_object_unref(ctx->node_object);
     uacpi_namespace_node_unref(ctx->node);
 
     /*

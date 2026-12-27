@@ -78,13 +78,6 @@ uacpi_status uacpi_namespace_node_acquire_object_typed(
     uacpi_object **out_obj
 );
 
-uacpi_status uacpi_namespace_node_reacquire_object(
-    uacpi_object *obj
-);
-uacpi_status uacpi_namespace_node_release_object(
-    uacpi_object *obj
-);
-
 uacpi_status uacpi_namespace_node_install(
     uacpi_namespace_node *parent, uacpi_namespace_node *node
 );
