@@ -52,6 +52,38 @@ static void check_dereference_named_object(void)
         error("INTG has an unexpected value %"PRIu64, value);
 }
 
+static void check_assign_package(void)
+{
+    uacpi_object *objects[5], *element;
+    uacpi_object_array in, out;
+    uacpi_data_view view;
+    size_t i;
+
+    view.const_text = "string";
+    view.length = 6;
+
+    element = uacpi_object_create_integer(0xCAFE);
+    in.objects = &element;
+    in.count = 1;
+
+    objects[0] = uacpi_object_create_uninitialized();
+    objects[1] = uacpi_object_create_integer(0xDEADBEEF);
+    objects[2] = uacpi_object_create_string(view);
+    objects[3] = uacpi_object_create_buffer(view);
+    objects[4] = uacpi_object_create_reference(element);
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(objects); i++) {
+        ensure_ok_status(uacpi_object_assign_package(objects[i], in));
+        ensure_ok_status(uacpi_object_get_package(objects[i], &out));
+        if (out.count != 1 || out.objects[0] != element)
+            error("object %zu has unexpected contents", i);
+
+        uacpi_object_unref(objects[i]);
+    }
+
+    uacpi_object_unref(element);
+}
+
 void test_object_api(void)
 {
     uacpi_status st;
@@ -141,6 +173,7 @@ void test_object_api(void)
 
     uacpi_object_unref(objects[0]);
 
+    check_assign_package();
     check_dereference_named_object();
 }
 
