@@ -47,6 +47,7 @@ static const struct api_test {
     unsigned flags;
 } api_tests[] = {
     { "check-object-api-works", test_object_api, 0 },
+    { "check-invalid-cid", test_invalid_cid, 0 },
     {
         "check-object-refs-with-threads",
         test_object_refs_with_threads, 0

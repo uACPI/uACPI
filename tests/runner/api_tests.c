@@ -12,6 +12,7 @@
 #include <uacpi/resources.h>
 #include <uacpi/tables.h>
 #include <uacpi/types.h>
+#include <uacpi/utilities.h>
 
 static void check_ok(uacpi_object **objects, uacpi_object_array *arr)
 {
@@ -175,6 +176,30 @@ void test_object_api(void)
 
     check_assign_package();
     check_dereference_named_object();
+}
+
+void test_invalid_cid(void)
+{
+    static const char *const devices[] = { "\\DEV0", "\\DEV1" };
+    uacpi_namespace_node *node;
+    uacpi_pnp_id_list *list;
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(devices); i++) {
+        ensure_ok_status(uacpi_namespace_node_find(
+            UACPI_NULL, devices[i], &node
+        ));
+        if (uacpi_eval_cid(node, &list) !=
+            UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE)
+            error("%s._CID was not rejected", devices[i]);
+    }
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DEV2", &node));
+    ensure_ok_status(uacpi_eval_cid(node, &list));
+    if (list->num_ids != 2 || strcmp(list->ids[0].value, "TEST0001") != 0 ||
+        strcmp(list->ids[1].value, "PNP0C02") != 0)
+        error("DEV2._CID has unexpected contents");
+    uacpi_free_pnp_id_list(list);
 }
 
 #define NUM_SHARED_OBJECTS 5000
