@@ -642,19 +642,40 @@ void interface_cleanup(void)
 #endif
 }
 
-static uacpi_u32 alloc_fail_next;
+static uacpi_u32 alloc_fail_countdown;
+
+void fail_nth_alloc(uacpi_u32 n)
+{
+    uacpi_atomic_store32(&alloc_fail_countdown, n);
+}
 
 void fail_next_alloc(void)
 {
-    uacpi_atomic_store32(&alloc_fail_next, 1);
+    fail_nth_alloc(1);
+}
+
+bool cancel_alloc_failure(void)
+{
+    bool was_pending;
+
+    was_pending = uacpi_atomic_load32(&alloc_fail_countdown) != 0;
+    fail_nth_alloc(0);
+    return was_pending;
 }
 
 static bool alloc_should_fail(void)
 {
-    uacpi_u32 expected = 1;
+    uacpi_u32 left;
+
+    left = uacpi_atomic_load32(&alloc_fail_countdown);
 
     // Only one of the allocations gets to fail, no matter how many there are
-    return uacpi_atomic_cmpxchg32(&alloc_fail_next, &expected, 0);
+    while (left != 0) {
+        if (uacpi_atomic_cmpxchg32(&alloc_fail_countdown, &left, left - 1))
+            return left == 1;
+    }
+
+    return false;
 }
 
 #ifdef UACPI_SIZED_FREES

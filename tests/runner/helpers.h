@@ -361,6 +361,8 @@ void work_wait_for_waiter(void);
 
 // Make the next call to uacpi_kernel_alloc(_zeroed) fail
 void fail_next_alloc(void);
+void fail_nth_alloc(uacpi_u32 n);
+bool cancel_alloc_failure(void);
 
 // Make the next call to uacpi_kernel_create_work_item fail
 void fail_next_work_item(void);

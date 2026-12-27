@@ -202,6 +202,74 @@ void test_invalid_cid(void)
     uacpi_free_pnp_id_list(list);
 }
 
+static uacpi_status eval_object(const char *path)
+{
+    uacpi_object *obj = UACPI_NULL;
+    uacpi_status st;
+
+    st = uacpi_eval_simple(UACPI_NULL, path, &obj);
+    if (uacpi_unlikely_error(st)) {
+        if (obj != UACPI_NULL)
+            error("%s returned both an object and an error", path);
+        return st;
+    }
+
+    uacpi_object_unref(obj);
+    return UACPI_STATUS_OK;
+}
+
+static uacpi_status eval_cid(const char *path)
+{
+    uacpi_namespace_node *node;
+    uacpi_pnp_id_list *list;
+    uacpi_status st;
+
+    st = uacpi_namespace_node_find(UACPI_NULL, path, &node);
+    if (uacpi_unlikely_error(st))
+        return st;
+
+    st = uacpi_eval_cid(node, &list);
+    if (uacpi_likely_success(st))
+        uacpi_free_pnp_id_list(list);
+
+    return st;
+}
+
+static void fail_every_alloc(
+    uacpi_status (*eval)(const char*), const char *path
+)
+{
+    uacpi_status st;
+    uacpi_u32 n;
+
+    for (n = 1;; n++) {
+        fail_nth_alloc(n);
+        st = eval(path);
+
+        if (cancel_alloc_failure()) {
+            ensure_ok_status(st);
+            break;
+        }
+
+        if (st != UACPI_STATUS_OUT_OF_MEMORY)
+            error("%s: unexpected status at allocation %u", path, n);
+    }
+
+    if (n == 1)
+        error("%s didn't allocate anything", path);
+}
+
+void test_eval_oom(void)
+{
+    static const char *const paths[] = { "\\PKG0", "\\RPKG", "\\RLCL" };
+    size_t i;
+
+    for (i = 0; i < UACPI_ARRAY_SIZE(paths); i++)
+        fail_every_alloc(eval_object, paths[i]);
+
+    fail_every_alloc(eval_cid, "\\DEV0");
+}
+
 #define NUM_SHARED_OBJECTS 5000
 static uacpi_object *g_shared_objects[NUM_SHARED_OBJECTS];
 
