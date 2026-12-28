@@ -32,6 +32,7 @@
 #define ACPI_HMAT_SIGNATURE "HMAT"
 #define ACPI_PCDP_SIGNATURE "HCDP"
 #define ACPI_BGRT_SIGNATURE "BGRT"
+#define ACPI_PPTT_SIGNATURE "PPTT"
 
 #define ACPI_AS_ID_SYS_MEM       0x00
 #define ACPI_AS_ID_SYS_IO        0x01
@@ -105,6 +106,7 @@ UACPI_PACKED(struct acpi_entry_hdr {
     /**
      * - acpi_madt_entry_type for the APIC table
      * - acpi_srat_entry_type for the SRAT table
+     * - acpi_pptt_entry_type for the PPTT table
      */
     uacpi_u8 type;
     uacpi_u8 length;
@@ -2045,3 +2047,73 @@ UACPI_PACKED(struct acpi_bgrt {
     uacpi_u32 image_offset_y;
 })
 UACPI_EXPECT_SIZEOF(struct acpi_bgrt, 56);
+
+enum acpi_pptt_entry_type {
+    ACPI_PPTT_ENTRY_TYPE_PROCESSOR = 0,
+    ACPI_PPTT_ENTRY_TYPE_CACHE = 1,
+};
+
+UACPI_PACKED(struct acpi_pptt {
+    struct acpi_sdt_hdr hdr;
+    struct acpi_entry_hdr entries[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pptt, 36);
+
+// acpi_pptt_processor->flags
+#define ACPI_PPTT_PROCESSOR_PHYSICAL_PACKAGE (1 << 0)
+#define ACPI_PPTT_PROCESSOR_ACPI_ID_VALID (1 << 1)
+#define ACPI_PPTT_PROCESSOR_IS_THREAD (1 << 2)
+#define ACPI_PPTT_PROCESSOR_NODE_IS_LEAF (1 << 3)
+#define ACPI_PPTT_PROCESSOR_IDENTICAL_IMPLEMENTATION (1 << 4)
+
+UACPI_PACKED(struct acpi_pptt_processor {
+    struct acpi_entry_hdr hdr;
+    uacpi_u16 rsvd;
+    uacpi_u32 flags;
+    uacpi_u32 parent;
+    uacpi_u32 acpi_processor_id;
+    uacpi_u32 num_private_resources;
+    uacpi_u32 private_resources[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pptt_processor, 20);
+
+// acpi_pptt_cache->flags
+#define ACPI_PPTT_CACHE_SIZE_VALID (1 << 0)
+#define ACPI_PPTT_CACHE_NUM_SETS_VALID (1 << 1)
+#define ACPI_PPTT_CACHE_ASSOCIATIVITY_VALID (1 << 2)
+#define ACPI_PPTT_CACHE_ALLOCATION_TYPE_VALID (1 << 3)
+#define ACPI_PPTT_CACHE_TYPE_VALID (1 << 4)
+#define ACPI_PPTT_CACHE_WRITE_POLICY_VALID (1 << 5)
+#define ACPI_PPTT_CACHE_LINE_SIZE_VALID (1 << 6)
+#define ACPI_PPTT_CACHE_ID_VALID (1 << 7)
+
+// acpi_pptt_cache->attributes
+#define ACPI_PPTT_CACHE_ALLOCATION_SHIFT 0
+#define ACPI_PPTT_CACHE_ALLOCATION_MASK 0b11
+#define ACPI_PPTT_CACHE_ALLOCATION_READ 0x0
+#define ACPI_PPTT_CACHE_ALLOCATION_WRITE 0x1
+#define ACPI_PPTT_CACHE_ALLOCATION_READ_WRITE 0x2
+#define ACPI_PPTT_CACHE_ALLOCATION_READ_WRITE_ALT 0x3
+
+#define ACPI_PPTT_CACHE_TYPE_SHIFT 2
+#define ACPI_PPTT_CACHE_TYPE_MASK 0b11
+#define ACPI_PPTT_CACHE_TYPE_DATA 0x0
+#define ACPI_PPTT_CACHE_TYPE_INSTRUCTION 0x1
+#define ACPI_PPTT_CACHE_TYPE_UNIFIED 0x2
+#define ACPI_PPTT_CACHE_TYPE_UNIFIED_ALT 0x3
+
+#define ACPI_PPTT_CACHE_WRITE_THROUGH (1 << 4)
+
+UACPI_PACKED(struct acpi_pptt_cache {
+    struct acpi_entry_hdr hdr;
+    uacpi_u16 rsvd;
+    uacpi_u32 flags;
+    uacpi_u32 next_level;
+    uacpi_u32 size;
+    uacpi_u32 num_sets;
+    uacpi_u8 associativity;
+    uacpi_u8 attributes;
+    uacpi_u16 line_size;
+    uacpi_u32 cache_id;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pptt_cache, 28);
