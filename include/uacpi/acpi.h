@@ -31,6 +31,7 @@
 #define ACPI_WAET_SIGNATURE "WAET"
 #define ACPI_HMAT_SIGNATURE "HMAT"
 #define ACPI_PCDP_SIGNATURE "HCDP"
+#define ACPI_BGRT_SIGNATURE "BGRT"
 
 #define ACPI_AS_ID_SYS_MEM       0x00
 #define ACPI_AS_ID_SYS_IO        0x01
@@ -2019,3 +2020,28 @@ UACPI_PACKED(struct acpi_pcdp_vga_device {
     struct acpi_resource_address64_extended descriptors[];
 })
 UACPI_EXPECT_SIZEOF(struct acpi_pcdp_vga_device, 1);
+
+// acpi_bgrt->status
+#define ACPI_BGRT_STATUS_DISPLAYED (1 << 0)
+#define ACPI_BGRT_STATUS_ORIENTATION_SHIFT 1
+#define ACPI_BGRT_STATUS_ORIENTATION_MASK 0b11
+#define ACPI_BGRT_STATUS_ORIENTATION_0 0
+#define ACPI_BGRT_STATUS_ORIENTATION_90 1
+#define ACPI_BGRT_STATUS_ORIENTATION_180 2
+#define ACPI_BGRT_STATUS_ORIENTATION_270 3
+
+// acpi_bgrt->image_type
+enum acpi_bgrt_image_type {
+    ACPI_BGRT_IMAGE_TYPE_BITMAP = 0,
+};
+
+UACPI_PACKED(struct acpi_bgrt {
+    struct acpi_sdt_hdr hdr;
+    uacpi_u16 version;
+    uacpi_u8 status;
+    uacpi_u8 image_type;
+    uacpi_u64 image_address;
+    uacpi_u32 image_offset_x;
+    uacpi_u32 image_offset_y;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_bgrt, 56);
