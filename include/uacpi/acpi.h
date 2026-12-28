@@ -34,6 +34,7 @@
 #define ACPI_BGRT_SIGNATURE "BGRT"
 #define ACPI_PPTT_SIGNATURE "PPTT"
 #define ACPI_PCCT_SIGNATURE "PCCT"
+#define ACPI_PHAT_SIGNATURE "PHAT"
 
 #define ACPI_AS_ID_SYS_MEM       0x00
 #define ACPI_AS_ID_SYS_IO        0x01
@@ -2279,3 +2280,116 @@ UACPI_PACKED(struct acpi_pcc_shared_mem_reduced {
     uacpi_u8 communication_space[];
 })
 UACPI_EXPECT_SIZEOF(struct acpi_pcc_shared_mem_reduced, 4);
+
+enum acpi_phat_record_type {
+    ACPI_PHAT_RECORD_TYPE_FIRMWARE_VERSION_DATA = 0x0000,
+    ACPI_PHAT_RECORD_TYPE_FIRMWARE_HEALTH_DATA = 0x0001,
+};
+
+UACPI_PACKED(struct acpi_phat_record_hdr {
+    uacpi_u16 type;
+    uacpi_u16 length;
+    uacpi_u8 revision;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat_record_hdr, 5);
+
+UACPI_PACKED(struct acpi_phat {
+    struct acpi_sdt_hdr hdr;
+    struct acpi_phat_record_hdr records[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat, 36);
+
+UACPI_PACKED(struct acpi_phat_version_element {
+    uacpi_u8 component_id[16];
+    uacpi_u64 version;
+    uacpi_u32 producer_id;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat_version_element, 28);
+
+UACPI_PACKED(struct acpi_phat_version_data {
+    struct acpi_phat_record_hdr hdr;
+    uacpi_u8 rsvd[3];
+    uacpi_u32 record_count;
+    struct acpi_phat_version_element elements[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat_version_data, 12);
+
+// acpi_phat_health_data->am_healthy
+enum acpi_phat_health_state {
+    ACPI_PHAT_HEALTH_ERRORS_FOUND = 0,
+    ACPI_PHAT_HEALTH_NO_ERRORS = 1,
+    ACPI_PHAT_HEALTH_UNKNOWN = 2,
+    ACPI_PHAT_HEALTH_ADVISORY = 3,
+};
+
+UACPI_PACKED(struct acpi_phat_health_data {
+    struct acpi_phat_record_hdr hdr;
+    uacpi_u8 rsvd[2];
+    uacpi_u8 am_healthy;
+    uacpi_u8 device_signature[16];
+    uacpi_u32 device_specific_data_offset;
+
+    /**
+     * Variable length fields below:
+     *    UEFI Device Path (starts at offset 28)
+     *    Device-specific data (starts at ->device_specific_data_offset
+     *    if non-zero)
+     */
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat_health_data, 28);
+
+// Reset Reason Health Record GUID: 7a014ce2-f263-4b77-b88a-e6336b782c14
+#define ACPI_PHAT_RESET_REASON_GUID \
+    { 0xe2, 0x4c, 0x01, 0x7a, 0x63, 0xf2, 0x77, 0x4b, \
+      0xb8, 0x8a, 0xe6, 0x33, 0x6b, 0x78, 0x2c, 0x14 }
+
+// acpi_phat_reset_reason->supported_sources & source
+#define ACPI_PHAT_RESET_SOURCE_UNKNOWN (1 << 0)
+#define ACPI_PHAT_RESET_SOURCE_HARDWARE (1 << 1)
+#define ACPI_PHAT_RESET_SOURCE_FIRMWARE (1 << 2)
+#define ACPI_PHAT_RESET_SOURCE_SOFTWARE (1 << 3)
+#define ACPI_PHAT_RESET_SOURCE_SUPERVISOR (1 << 4)
+
+// acpi_phat_reset_reason->sub_source (for ACPI_PHAT_RESET_SOURCE_SOFTWARE)
+enum acpi_phat_reset_sub_source {
+    ACPI_PHAT_RESET_SUB_SOURCE_UNKNOWN = 0,
+    ACPI_PHAT_RESET_SUB_SOURCE_OS = 1,
+    ACPI_PHAT_RESET_SUB_SOURCE_HYPERVISOR = 2,
+};
+
+// acpi_phat_reset_reason->reason
+enum acpi_phat_reset_reason_code {
+    ACPI_PHAT_RESET_REASON_UNKNOWN = 0,
+    ACPI_PHAT_RESET_REASON_COLD_BOOT = 1,
+    ACPI_PHAT_RESET_REASON_COLD_RESET = 2,
+    ACPI_PHAT_RESET_REASON_WARM_RESET = 3,
+    ACPI_PHAT_RESET_REASON_UPDATE = 4,
+    ACPI_PHAT_RESET_REASON_UNEXPECTED = 32,
+    ACPI_PHAT_RESET_REASON_FAULT = 33,
+    ACPI_PHAT_RESET_REASON_TIMEOUT = 34,
+    ACPI_PHAT_RESET_REASON_THERMAL = 35,
+    ACPI_PHAT_RESET_REASON_POWER_LOSS = 36,
+    ACPI_PHAT_RESET_REASON_POWER_BUTTON = 37,
+};
+
+UACPI_PACKED(struct acpi_phat_reset_reason_vendor_entry {
+    uacpi_u8 vendor_data_id[16];
+    uacpi_u16 length;
+    uacpi_u16 revision;
+    uacpi_u8 data[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat_reset_reason_vendor_entry, 20);
+
+UACPI_PACKED(struct acpi_phat_reset_reason {
+    uacpi_u8 supported_sources;
+    uacpi_u8 source;
+    uacpi_u8 sub_source;
+    uacpi_u8 reason;
+    uacpi_u16 vendor_count;
+
+    /**
+     * Followed by ->vendor_count variable-length
+     * struct acpi_phat_reset_reason_vendor_entry entries.
+     */
+})
+UACPI_EXPECT_SIZEOF(struct acpi_phat_reset_reason, 6);
