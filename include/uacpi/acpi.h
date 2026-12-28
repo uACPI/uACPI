@@ -33,6 +33,7 @@
 #define ACPI_PCDP_SIGNATURE "HCDP"
 #define ACPI_BGRT_SIGNATURE "BGRT"
 #define ACPI_PPTT_SIGNATURE "PPTT"
+#define ACPI_PCCT_SIGNATURE "PCCT"
 
 #define ACPI_AS_ID_SYS_MEM       0x00
 #define ACPI_AS_ID_SYS_IO        0x01
@@ -107,6 +108,7 @@ UACPI_PACKED(struct acpi_entry_hdr {
      * - acpi_madt_entry_type for the APIC table
      * - acpi_srat_entry_type for the SRAT table
      * - acpi_pptt_entry_type for the PPTT table
+     * - acpi_pcct_subspace_type for the PCCT table
      */
     uacpi_u8 type;
     uacpi_u8 length;
@@ -2117,3 +2119,163 @@ UACPI_PACKED(struct acpi_pptt_cache {
     uacpi_u32 cache_id;
 })
 UACPI_EXPECT_SIZEOF(struct acpi_pptt_cache, 28);
+
+// acpi_pcct->flags
+#define ACPI_PCCT_PLATFORM_INTERRUPT (1 << 0)
+
+enum acpi_pcct_subspace_type {
+    ACPI_PCCT_SUBSPACE_TYPE_GENERIC = 0,
+    ACPI_PCCT_SUBSPACE_TYPE_HW_REDUCED = 1,
+    ACPI_PCCT_SUBSPACE_TYPE_HW_REDUCED_TYPE2 = 2,
+    ACPI_PCCT_SUBSPACE_TYPE_EXTENDED_INITIATOR = 3,
+    ACPI_PCCT_SUBSPACE_TYPE_EXTENDED_RESPONDER = 4,
+    ACPI_PCCT_SUBSPACE_TYPE_HW_REGISTERS = 5,
+};
+
+UACPI_PACKED(struct acpi_pcct {
+    struct acpi_sdt_hdr hdr;
+    uacpi_u32 flags;
+    uacpi_u64 rsvd;
+    struct acpi_entry_hdr entries[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcct, 48);
+
+// acpi_pcct_subspace_*->platform_interrupt_flags
+#define ACPI_PCCT_INTERRUPT_POLARITY_ACTIVE_LOW (1 << 0)
+#define ACPI_PCCT_INTERRUPT_MODE_EDGE (1 << 1)
+
+UACPI_PACKED(struct acpi_pcct_subspace_generic {
+    struct acpi_entry_hdr hdr;
+    uacpi_u8 rsvd[6];
+    uacpi_u64 base_address;
+    uacpi_u64 length;
+    struct acpi_gas doorbell_register;
+    uacpi_u64 doorbell_preserve;
+    uacpi_u64 doorbell_write;
+    uacpi_u32 nominal_latency;
+    uacpi_u32 max_periodic_access_rate;
+    uacpi_u16 min_request_turnaround_time;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcct_subspace_generic, 62);
+
+UACPI_PACKED(struct acpi_pcct_subspace_hw_reduced {
+    struct acpi_entry_hdr hdr;
+    uacpi_u32 platform_interrupt;
+    uacpi_u8 platform_interrupt_flags;
+    uacpi_u8 rsvd;
+    uacpi_u64 base_address;
+    uacpi_u64 length;
+    struct acpi_gas doorbell_register;
+    uacpi_u64 doorbell_preserve;
+    uacpi_u64 doorbell_write;
+    uacpi_u32 nominal_latency;
+    uacpi_u32 max_periodic_access_rate;
+    uacpi_u16 min_request_turnaround_time;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcct_subspace_hw_reduced, 62);
+
+UACPI_PACKED(struct acpi_pcct_subspace_hw_reduced_type2 {
+    struct acpi_entry_hdr hdr;
+    uacpi_u32 platform_interrupt;
+    uacpi_u8 platform_interrupt_flags;
+    uacpi_u8 rsvd;
+    uacpi_u64 base_address;
+    uacpi_u64 length;
+    struct acpi_gas doorbell_register;
+    uacpi_u64 doorbell_preserve;
+    uacpi_u64 doorbell_write;
+    uacpi_u32 nominal_latency;
+    uacpi_u32 max_periodic_access_rate;
+    uacpi_u16 min_request_turnaround_time;
+    struct acpi_gas platform_ack_register;
+    uacpi_u64 platform_ack_preserve;
+    uacpi_u64 platform_ack_write;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcct_subspace_hw_reduced_type2, 90);
+
+UACPI_PACKED(struct acpi_pcct_subspace_extended {
+    struct acpi_entry_hdr hdr;
+    uacpi_u32 platform_interrupt;
+    uacpi_u8 platform_interrupt_flags;
+    uacpi_u8 rsvd0;
+    uacpi_u64 base_address;
+    uacpi_u32 length;
+    struct acpi_gas doorbell_register;
+    uacpi_u64 doorbell_preserve;
+    uacpi_u64 doorbell_write;
+    uacpi_u32 nominal_latency;
+    uacpi_u32 max_periodic_access_rate;
+    uacpi_u32 min_request_turnaround_time;
+    struct acpi_gas platform_ack_register;
+    uacpi_u64 platform_ack_preserve;
+    uacpi_u64 platform_ack_set;
+    uacpi_u64 rsvd1;
+    struct acpi_gas cmd_complete_check_register;
+    uacpi_u64 cmd_complete_check_mask;
+    struct acpi_gas cmd_complete_update_register;
+    uacpi_u64 cmd_complete_update_preserve;
+    uacpi_u64 cmd_complete_update_set;
+    struct acpi_gas error_status_register;
+    uacpi_u64 error_status_mask;
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcct_subspace_extended, 164);
+
+UACPI_PACKED(struct acpi_pcct_subspace_hw_registers {
+    struct acpi_entry_hdr hdr;
+    uacpi_u16 version;
+    uacpi_u64 base_address;
+    uacpi_u64 length;
+    struct acpi_gas doorbell_register;
+    uacpi_u64 doorbell_preserve;
+    uacpi_u64 doorbell_write;
+    struct acpi_gas cmd_complete_check_register;
+    uacpi_u64 cmd_complete_check_mask;
+    struct acpi_gas error_status_register;
+    uacpi_u64 error_status_mask;
+    uacpi_u32 nominal_latency;
+    uacpi_u32 min_request_turnaround_time;
+
+    /**
+     * Variable-length vendor-defined area may follow;
+     * ->hdr.length includes it.
+     */
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcct_subspace_hw_registers, 96);
+
+#define ACPI_PCC_SIGNATURE_BASE 0x50434300
+
+// acpi_pcc_shared_mem_generic->command
+#define ACPI_PCC_CMD_CODE_MASK 0xFF
+#define ACPI_PCC_CMD_NOTIFY_ON_COMPLETION (1 << 15)
+
+// acpi_pcc_shared_mem_generic->status
+#define ACPI_PCC_STATUS_CMD_COMPLETE (1 << 0)
+#define ACPI_PCC_STATUS_PLATFORM_INTERRUPT (1 << 1)
+#define ACPI_PCC_STATUS_ERROR (1 << 2)
+#define ACPI_PCC_STATUS_PLATFORM_NOTIFICATION (1 << 3)
+
+UACPI_PACKED(struct acpi_pcc_shared_mem_generic {
+    uacpi_u32 signature;
+    uacpi_u16 command;
+    uacpi_u16 status;
+    uacpi_u8 communication_space[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcc_shared_mem_generic, 8);
+
+// acpi_pcc_shared_mem_extended->flags
+#define ACPI_PCC_EXT_FLAG_NOTIFY_ON_COMPLETION (1 << 0)
+
+UACPI_PACKED(struct acpi_pcc_shared_mem_extended {
+    uacpi_u32 signature;
+    uacpi_u32 flags;
+    uacpi_u32 length;
+    uacpi_u32 command;
+    uacpi_u8 communication_space[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcc_shared_mem_extended, 16);
+
+UACPI_PACKED(struct acpi_pcc_shared_mem_reduced {
+    uacpi_u32 signature;
+    uacpi_u8 communication_space[];
+})
+UACPI_EXPECT_SIZEOF(struct acpi_pcc_shared_mem_reduced, 4);
