@@ -6334,6 +6334,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
                         break;
                     }
 
+                    src = uacpi_unwrap_internal_reference(src);
                     ret = uacpi_object_assign(dst->obj, src,
                                               UACPI_ASSIGN_BEHAVIOR_DEEP_COPY);
                 }
