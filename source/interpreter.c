@@ -2624,6 +2624,12 @@ static uacpi_bool object_is_package_index(uacpi_object *obj)
            obj->flags == UACPI_REFERENCE_KIND_PKG_INDEX;
 }
 
+static uacpi_bool object_is_named(uacpi_object *obj)
+{
+    return obj->type == UACPI_OBJECT_REFERENCE &&
+           obj->flags == UACPI_REFERENCE_KIND_NAMED;
+}
+
 static uacpi_status object_copy_for_overwrite(
     uacpi_object *src, uacpi_object **out_obj
 )
@@ -6316,6 +6322,9 @@ static uacpi_status exec_op(struct execution_context *ctx)
                 dst->type = ITEM_OBJECT;
 
                 transfer = op == UACPI_PARSE_OP_OBJECT_TRANSFER_TO_PREV;
+                if (src->type == UACPI_OBJECT_INTEGER &&
+                    object_is_named(item->obj))
+                    transfer = UACPI_FALSE;
 
                 /*
                  * A value that is still held by a LocalX or a named object
@@ -6328,7 +6337,9 @@ static uacpi_status exec_op(struct execution_context *ctx)
                     dst->obj = src;
                     uacpi_object_ref(dst->obj);
                 } else {
-                    dst->obj = uacpi_create_object(UACPI_OBJECT_UNINITIALIZED);
+                    dst->obj = ctx_create_object(
+                        ctx, UACPI_OBJECT_UNINITIALIZED
+                    );
                     if (uacpi_unlikely(dst->obj == UACPI_NULL)) {
                         ret = UACPI_STATUS_OUT_OF_MEMORY;
                         break;
