@@ -794,11 +794,14 @@ static uacpi_status verify_and_install_table(
 {
     uacpi_status ret;
     struct uacpi_installed_table *table;
-    uacpi_bool is_fadt;
+    uacpi_bool is_fadt = UACPI_FALSE, is_dsdt = UACPI_FALSE;
     uacpi_size idx;
     uacpi_u8 flags = 0;
 
-    is_fadt = uacpi_signatures_match(hdr->signature, ACPI_FADT_SIGNATURE);
+    if (origin != UACPI_TABLE_ORIGIN_FIRMWARE_VIRTUAL) {
+        is_fadt = uacpi_signatures_match(hdr->signature, ACPI_FADT_SIGNATURE);
+        is_dsdt = uacpi_signatures_match(hdr->signature, ACPI_DSDT_SIGNATURE);
+    }
 
     /*
      * FACS is the only(?) table without a checksum because it has OSPM
@@ -829,7 +832,7 @@ static uacpi_status verify_and_install_table(
             return ret;
     }
 
-    if (uacpi_signatures_match(hdr->signature, ACPI_DSDT_SIGNATURE))
+    if (is_dsdt)
         g_uacpi_rt_ctx.is_rev1 = hdr->revision < 2;
 
     ret = table_alloc(&table, &idx);
