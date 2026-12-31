@@ -129,4 +129,27 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "OPRGCONC", 0xF0F0F0F0)
             CopyObject (Zero, \OVR0)
         }
     }
+
+    // A region with a _REG that doesn't return until it's told to
+    Device (CRT0) {
+        Name (_HID, "TEST0017")
+        Name (STAT, 0)
+        Event (EVT0)
+        Method (_REG, 2) {
+            If (Arg1 == 1) {
+                STAT = 1
+                Wait (EVT0, 0xFFFF)
+            }
+        }
+        Method (DONE) {
+            Signal (EVT0)
+        }
+        Method (READ, 0, Serialized) {
+            OperationRegion (^REG8, 0x83, 0, 1)
+            Field (^REG8, ByteAcc, NoLock, Preserve) {
+                FLD8, 8,
+            }
+            Return (FLD8)
+        }
+    }
 }

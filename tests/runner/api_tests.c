@@ -1972,6 +1972,49 @@ static void drain_uninstall_thread(void *opaque)
     mutex_unlock(&ctx->lock);
 }
 
+static uacpi_status unexpected_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    UACPI_UNUSED(op_data);
+
+    error("region op %d after the handler was uninstalled", op);
+    return UACPI_STATUS_OK;
+}
+
+// The handler is uninstalled while the _REG of a new region is still running
+static void test_uninstall_during_creation(void)
+{
+    struct drain_test_ctx drain = { 0 };
+    uacpi_namespace_node *dev;
+    uacpi_u64 is_in_reg = 0;
+    thread_t thread;
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\CRT0", &dev));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        dev, DRAIN_ADDRESS_SPACE, unexpected_handler, UACPI_NULL
+    ));
+
+    drain.eval_path = "\\CRT0.READ";
+    thread_create(&thread, drain_eval_thread, &drain);
+
+    while (!is_in_reg) {
+        ensure_ok_status(uacpi_eval_simple_integer(
+            UACPI_NULL, "\\CRT0.STAT", &is_in_reg
+        ));
+        millisecond_sleep(1);
+    }
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        dev, DRAIN_ADDRESS_SPACE, unexpected_handler
+    ));
+    ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\CRT0.DONE"));
+
+    thread_join(&thread);
+    if (drain.eval_st != UACPI_STATUS_NO_HANDLER)
+        error("unexpected status: %s", uacpi_status_to_string(drain.eval_st));
+}
+
 static uacpi_status overwrite_device_handler(
     uacpi_region_op op, uacpi_handle op_data
 )
@@ -2302,6 +2345,9 @@ void test_opregion_concurrency(void)
 
     // 7. A device might be gone by the time its regions have a new handler
     test_overwritten_device();
+
+    // 8. A region that is still being created has to be seen by uninstall
+    test_uninstall_during_creation();
 
     condvar_free(&drain.cv);
     mutex_free(&drain.lock);
