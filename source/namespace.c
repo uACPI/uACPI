@@ -496,6 +496,8 @@ uacpi_namespace_node *uacpi_namespace_node_alloc(uacpi_object_name name)
 
 static uacpi_bool node_keeps_parent(uacpi_namespace_node *node)
 {
+    if (node->flags & UACPI_NAMESPACE_NODE_FLAG_PENDING)
+        return UACPI_TRUE;
     if (!uacpi_namespace_node_is_dangling(node))
         return UACPI_FALSE;
 
@@ -584,6 +586,8 @@ uacpi_status uacpi_namespace_node_install(
     uacpi_namespace_node *node
 )
 {
+    uacpi_status ret;
+
     if (parent == UACPI_NULL)
         parent = uacpi_namespace_root();
 
@@ -593,10 +597,26 @@ uacpi_status uacpi_namespace_node_install(
         return UACPI_STATUS_NAMESPACE_NODE_DANGLING;
     }
 
-    if (parent->child_hash != UACPI_NULL)
-        return install_hashed(parent, node);
+    if (uacpi_unlikely(uacpi_namespace_node_is_dangling(parent))) {
+        uacpi_warn(
+            "unable to install node %.4s, its parent %.4s is gone",
+            node->name.text, parent->name.text
+        );
+        return UACPI_STATUS_NAMESPACE_NODE_DANGLING;
+    }
 
-    return install_unhashed(parent, node);
+    if (parent->child_hash != UACPI_NULL)
+        ret = install_hashed(parent, node);
+    else
+        ret = install_unhashed(parent, node);
+
+    if (uacpi_likely_success(ret) &&
+        (node->flags & UACPI_NAMESPACE_NODE_FLAG_PENDING)) {
+        node->flags &= ~UACPI_NAMESPACE_NODE_FLAG_PENDING;
+        uacpi_namespace_node_unref(parent);
+    }
+
+    return ret;
 }
 
 uacpi_bool uacpi_namespace_node_is_alias(uacpi_namespace_node *node)

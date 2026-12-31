@@ -24,6 +24,8 @@
  */
 #define UACPI_NAMESPACE_NODE_FLAG_TEMPORARY (1u << 2)
 
+#define UACPI_NAMESPACE_NODE_FLAG_PENDING (1u << 3)
+
 #ifdef UACPI_NAMESPACE_NODE_USER_DATA
 struct uacpi_namespace_node_user_data {
     const void *key;

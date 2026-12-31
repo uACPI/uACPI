@@ -685,6 +685,8 @@ static uacpi_status resolve_name_string(
                 }
 
                 cur_node->parent = parent;
+                cur_node->flags |= UACPI_NAMESPACE_NODE_FLAG_PENDING;
+                uacpi_shareable_ref(parent);
             }
             break;
         case RESOLVE_FAIL_IF_DOESNT_EXIST:
@@ -2273,6 +2275,7 @@ static uacpi_status begin_block_execution(struct execution_context *ctx)
     case UACPI_AML_OP_ThermalZoneOp:
         block->type = CODE_BLOCK_SCOPE;
         block->node = item_array_at(&op_ctx->items, 1)->node;
+        uacpi_shareable_ref(block->node);
         cur_frame->cur_scope = block->node;
         break;
     default:
@@ -2292,6 +2295,10 @@ static void frame_reset_post_end_block(struct execution_context *ctx,
                                        enum code_block_type type)
 {
     struct call_frame *frame = ctx->cur_frame;
+    uacpi_namespace_node *scope = UACPI_NULL;
+
+    if (type == CODE_BLOCK_SCOPE)
+        scope = ctx->cur_block->node;
 
     if (type == CODE_BLOCK_WHILE) {
         struct code_block *block = ctx->cur_block;
@@ -2314,12 +2321,12 @@ static void frame_reset_post_end_block(struct execution_context *ctx,
         block = find_last_block(
             &frame->code_blocks, CODE_BLOCK_SCOPE, UACPI_NULL
         );
-        if (block == UACPI_NULL) {
+        if (block != UACPI_NULL)
+            frame->cur_scope = block->node;
+        else
             frame->cur_scope = uacpi_namespace_root();
-            return;
-        }
 
-        frame->cur_scope = block->node;
+        uacpi_namespace_node_unref(scope);
     }
 }
 
@@ -4853,6 +4860,7 @@ static uacpi_status frame_setup_base_scope(struct call_frame *frame,
 
     block->type = CODE_BLOCK_SCOPE;
     block->node = scope;
+    uacpi_shareable_ref(block->node);
     block->begin = 0;
     block->end = method->size;
     frame->cur_scope = scope;
@@ -5149,6 +5157,16 @@ static void call_frame_clear(struct call_frame *frame)
 {
     uacpi_size i;
     op_context_array_clear(&frame->pending_ops);
+
+    while (code_block_array_size(&frame->code_blocks) != 0) {
+        struct code_block *block;
+
+        block = code_block_array_last(&frame->code_blocks);
+        if (block->type == CODE_BLOCK_SCOPE)
+            uacpi_namespace_node_unref(block->node);
+
+        code_block_array_pop(&frame->code_blocks);
+    }
     code_block_array_clear(&frame->code_blocks);
 
     while (temp_namespace_node_array_size(&frame->temp_nodes) != 0) {
