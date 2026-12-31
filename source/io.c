@@ -937,7 +937,7 @@ static uacpi_u8 gas_get_access_bit_width(const struct acpi_gas *gas)
         UACPI_IS_ALIGNED(gas->register_bit_width, 8, uacpi_u8)) {
         access_bit_width = gas->register_bit_width;
     } else if (gas->access_size) {
-        access_bit_width = gas->access_size * 8;
+        access_bit_width = 1 << (gas->access_size + 2);
     } else {
         uacpi_u8 msb;
 
