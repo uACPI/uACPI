@@ -494,9 +494,26 @@ uacpi_namespace_node *uacpi_namespace_node_alloc(uacpi_object_name name)
     return ret;
 }
 
+static uacpi_bool node_keeps_parent(uacpi_namespace_node *node)
+{
+    if (!uacpi_namespace_node_is_dangling(node))
+        return UACPI_FALSE;
+
+    return !uacpi_namespace_node_is_predefined(node->parent);
+}
+
 void uacpi_namespace_node_unref(uacpi_namespace_node *node)
 {
-    uacpi_shareable_unref_and_delete_if_last(node, free_namespace_node);
+    uacpi_namespace_node *parent;
+
+    while (node != UACPI_NULL && uacpi_shareable_unref(node) == 1) {
+        parent = UACPI_NULL;
+        if (node_keeps_parent(node))
+            parent = node->parent;
+
+        free_namespace_node(node);
+        node = parent;
+    }
 }
 
 static uacpi_status install_unhashed(
@@ -697,6 +714,9 @@ uacpi_status uacpi_namespace_node_uninstall(uacpi_namespace_node *node)
     }
 
     node->flags |= UACPI_NAMESPACE_NODE_FLAG_DANGLING;
+    if (node_keeps_parent(node))
+        uacpi_shareable_ref(node->parent);
+
     uacpi_namespace_node_unref(node);
 
     return UACPI_STATUS_OK;
