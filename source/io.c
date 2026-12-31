@@ -614,7 +614,7 @@ static uacpi_status do_read_misaligned_field_unit(
 {
     uacpi_status ret;
     uacpi_size reads_to_do;
-    uacpi_u64 out;
+    uacpi_u64 out = 0;
     uacpi_u32 byte_offset = field->byte_offset;
     uacpi_u32 bits_left = field->bit_length;
     uacpi_u8 width_access_bits = field->access_width_bytes * 8;
@@ -704,7 +704,7 @@ uacpi_status uacpi_read_field_unit(
     if (field->bit_offset_within_first_byte == 0 &&
         field_byte_length <= field->access_width_bytes)
     {
-        uacpi_u64 out;
+        uacpi_u64 out = 0;
         struct uacpi_opregion_io_data data = { 0 };
 
         data.integer = &out;
