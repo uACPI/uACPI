@@ -4461,6 +4461,21 @@ static uacpi_status handle_field_read(struct execution_context *ctx)
     return ret;
 }
 
+static uacpi_bool buffer_field_fits(
+    const uacpi_buffer *buf, uacpi_u64 index, uacpi_u8 index_shift,
+    uacpi_u32 bit_length
+)
+{
+    uacpi_u64 buf_bits;
+
+    buf_bits = (uacpi_u64)buf->size * 8;
+
+    if (index > (buf_bits >> index_shift))
+        return UACPI_FALSE;
+
+    return bit_length <= buf_bits - (index << index_shift);
+}
+
 static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
 {
     struct op_context *op_ctx = ctx->cur_op_ctx;
@@ -4468,6 +4483,8 @@ static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
     uacpi_buffer *src_buf;
     uacpi_object *field_obj;
     uacpi_buffer_field *field;
+    uacpi_u64 index;
+    uacpi_u8 index_shift = 3;
 
     /*
      * Layout of items here:
@@ -4488,7 +4505,8 @@ static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
         field_obj = item_array_at(&op_ctx->items, 4)->obj;
         field = &field_obj->buffer_field;
 
-        field->bit_index = idx_obj->integer;
+        index = idx_obj->integer;
+        index_shift = 0;
 
         /*
          * NT allows a length of 0, the result is a buffer field that's never
@@ -4512,10 +4530,11 @@ static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
         field_obj = item_array_at(&op_ctx->items, 3)->obj;
         field = &field_obj->buffer_field;
 
-        field->bit_index = idx_obj->integer;
+        index = idx_obj->integer;
         switch (op_ctx->op->code) {
         case UACPI_AML_OP_CreateBitFieldOp:
             field->bit_length = 1;
+            index_shift = 0;
             break;
         case UACPI_AML_OP_CreateByteFieldOp:
             field->bit_length = 8;
@@ -4532,21 +4551,20 @@ static uacpi_status handle_create_buffer_field(struct execution_context *ctx)
         default:
             return UACPI_STATUS_INVALID_ARGUMENT;
         }
-
-        if (op_ctx->op->code != UACPI_AML_OP_CreateBitFieldOp)
-            field->bit_index *= 8;
     }
 
-    if (uacpi_unlikely((field->bit_index + field->bit_length) >
-                       src_buf->size * 8)) {
+    if (uacpi_unlikely(!buffer_field_fits(src_buf, index, index_shift,
+                                          field->bit_length))) {
         uacpi_error(
-            "invalid buffer field: bits [%zu..%zu], buffer size is %zu bytes",
-            field->bit_index, field->bit_index + field->bit_length,
+            "invalid buffer field: %u bits at %s 0x%"UACPI_PRIX64
+            ", buffer size is %zu bytes", field->bit_length,
+            index_shift == 0 ? "bit" : "byte", UACPI_FMT64(index),
             src_buf->size
         );
         return UACPI_STATUS_AML_OUT_OF_BOUNDS_INDEX;
     }
 
+    field->bit_index = index << index_shift;
     field->backing = src_buf;
     uacpi_shareable_ref(field->backing);
     node->object = uacpi_create_internal_reference(UACPI_REFERENCE_KIND_NAMED,
