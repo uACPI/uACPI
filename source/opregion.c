@@ -155,6 +155,45 @@ static uacpi_bool space_needs_reg(enum uacpi_address_space space)
     return UACPI_TRUE;
 }
 
+#define MAX_REG_DEPTH 16
+
+struct reg_call {
+    uacpi_thread_id thread;
+    struct reg_call *next;
+};
+
+static struct reg_call *g_reg_calls;
+
+static uacpi_bool begin_reg_call(struct reg_call *call)
+{
+    struct reg_call *other;
+    uacpi_size depth = 0;
+
+    call->thread = uacpi_kernel_get_thread_id();
+
+    for (other = g_reg_calls; other != UACPI_NULL; other = other->next) {
+        if (other->thread == call->thread)
+            depth++;
+    }
+
+    if (uacpi_unlikely(depth >= MAX_REG_DEPTH))
+        return UACPI_FALSE;
+
+    call->next = g_reg_calls;
+    g_reg_calls = call;
+    return UACPI_TRUE;
+}
+
+static void end_reg_call(struct reg_call *call)
+{
+    struct reg_call **link = &g_reg_calls;
+
+    while (*link != call)
+        link = &(*link)->next;
+
+    *link = call->next;
+}
+
 // Returns UACPI_STATUS_NOT_FOUND if 'scope' has no _REG
 static uacpi_status run_reg(
     uacpi_namespace_node *scope, uacpi_u16 space, uacpi_u8 connection_code
@@ -164,6 +203,7 @@ static uacpi_status run_reg(
     uacpi_namespace_node *reg_node;
     uacpi_object_array method_args;
     uacpi_object *reg_obj, *args[2];
+    struct reg_call call;
 
     ret = uacpi_namespace_node_resolve(
         scope, "_REG", UACPI_SHOULD_LOCK_NO,
@@ -193,9 +233,15 @@ static uacpi_status run_reg(
     method_args.objects = args;
     method_args.count = 2;
 
-    ret = uacpi_execute_control_method(
-        reg_node, reg_obj->method, &method_args, UACPI_NULL
-    );
+    if (uacpi_likely(begin_reg_call(&call))) {
+        ret = uacpi_execute_control_method(
+            reg_node, reg_obj->method, &method_args, UACPI_NULL
+        );
+        end_reg_call(&call);
+    } else {
+        ret = UACPI_STATUS_AML_CALL_STACK_DEPTH_LIMIT;
+    }
+
     if (uacpi_unlikely_error(ret)) {
         const uacpi_char *path;
 
