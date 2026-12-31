@@ -40,7 +40,7 @@ uacpi_status uacpi_initialize_opregion_node(uacpi_namespace_node *node);
 
 uacpi_status uacpi_opregion_attach(uacpi_namespace_node *node);
 
-void uacpi_install_default_address_space_handlers(void);
+uacpi_status uacpi_install_default_address_space_handlers(void);
 
 uacpi_bool uacpi_is_buffer_access_address_space(uacpi_address_space space);
 

@@ -776,37 +776,32 @@ static uacpi_status handle_io_region(uacpi_region_op op, uacpi_handle op_data)
     }
 }
 
-void uacpi_install_default_address_space_handlers(void)
+uacpi_status uacpi_install_default_address_space_handlers(void)
 {
-    uacpi_namespace_node *root;
-
-    root = uacpi_namespace_root();
-
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY,
-        handle_memory_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
-
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_SYSTEM_IO,
-        handle_io_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
-
+    static const struct {
+        uacpi_region_handler handler;
+        uacpi_u16 space;
+    } handlers[] = {
+        { handle_memory_region, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY },
+        { handle_io_region, UACPI_ADDRESS_SPACE_SYSTEM_IO },
 #ifndef UACPI_DISABLE_PCI
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_PCI_CONFIG,
-        handle_pci_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
+        { handle_pci_region, UACPI_ADDRESS_SPACE_PCI_CONFIG },
 #endif
+        { handle_table_data_region, UACPI_ADDRESS_SPACE_TABLE_DATA },
+    };
+    uacpi_status ret;
+    uacpi_size i;
 
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_TABLE_DATA,
-        handle_table_data_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
+    for (i = 0; i < UACPI_ARRAY_SIZE(handlers); ++i) {
+        ret = uacpi_install_address_space_handler_with_flags(
+            uacpi_namespace_root(), handlers[i].space, handlers[i].handler,
+            UACPI_NULL, UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
+        );
+        if (uacpi_unlikely_error(ret))
+            return ret;
+    }
+
+    return UACPI_STATUS_OK;
 }
 
 #endif // !UACPI_BAREBONES_MODE

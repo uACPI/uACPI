@@ -378,7 +378,9 @@ uacpi_status uacpi_initialize(uacpi_u64 flags)
     if (uacpi_unlikely_error(ret))
         goto out_fatal_error;
 
-    uacpi_install_default_address_space_handlers();
+    ret = uacpi_install_default_address_space_handlers();
+    if (uacpi_unlikely_error(ret))
+        goto out_fatal_error;
 
     if (!uacpi_check_flag(UACPI_FLAG_NO_ACPI_MODE))
         enter_acpi_mode_initial();
