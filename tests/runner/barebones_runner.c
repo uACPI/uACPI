@@ -802,6 +802,35 @@ static void test_denied_firmware_tables(void)
     ensure_not_found(uacpi_table_find(&id, &tbl));
 }
 
+static void test_undersized_tables(void)
+{
+    static struct acpi_sdt_hdr bogus, kept;
+    static uacpi_u64 xsdt[8];
+    uacpi_u64 entries[2];
+    uacpi_table tbl;
+    uacpi_status st;
+
+    init_test_table(&bogus, "TSTB", "uTESTTBL");
+    bogus.length = sizeof(bogus) - 1;
+    init_test_table(&kept, "TSTK", "uTESTTBL");
+
+    entries[0] = (uintptr_t)&bogus;
+    entries[1] = (uintptr_t)&kept;
+    init_root_table(xsdt, ACPI_XSDT_SIGNATURE, entries, 2, 8);
+
+    uacpi_state_reset();
+
+    st = init_tables_from_rsdp(0, (uintptr_t)xsdt);
+    ensure_ok_status(st);
+
+    find_one_table("TSTK");
+    ensure_not_found(uacpi_table_find_by_signature("TSTB", &tbl));
+
+    st = uacpi_table_install_physical((uintptr_t)&bogus, &tbl);
+    if (st != UACPI_STATUS_INVALID_TABLE_LENGTH)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+}
+
 static uacpi_u64 g_override_address;
 
 static uacpi_table_installation_disposition override_test_table(
@@ -972,6 +1001,7 @@ static struct {
     { "unprintable-table-ids", test_unprintable_table_ids },
     { "denied-firmware-tables", test_denied_firmware_tables },
     { "failed-table-override", test_failed_table_override },
+    { "undersized-tables", test_undersized_tables },
 #ifdef UACPI_PHYS_ADDR_IS_32BITS
     { "xsdt-above-4gib", test_xsdt_above_4gib },
     { "xsdt-entry-above-4gib", test_xsdt_entry_above_4gib },
