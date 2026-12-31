@@ -868,6 +868,7 @@ void test_gas_mappings(void)
     struct acpi_gas gas = { 0 };
     uacpi_u64 value;
     uacpi_status st;
+    uacpi_u8 i;
 
     gas.address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_MEMORY;
     gas.register_bit_offset = 4;
@@ -888,6 +889,19 @@ void test_gas_mappings(void)
     ensure_ok_status(st);
     st = uacpi_gas_write(&gas, value);
     ensure_ok_status(st);
+
+    // Every access size, from a byte to a qword
+    for (i = 1; i <= 4; i++) {
+        gas.register_bit_offset = 1;
+        gas.register_bit_width = (4u << i) - 1;
+        gas.access_size = i;
+        gas.address = 0x30000 + i * 0x1000;
+
+        st = uacpi_gas_read(&gas, &value);
+        ensure_ok_status(st);
+        st = uacpi_gas_write(&gas, value);
+        ensure_ok_status(st);
+    }
 }
 
 void test_address_spaces(void)
