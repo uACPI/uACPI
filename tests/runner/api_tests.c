@@ -260,6 +260,48 @@ static void fail_every_alloc(
         error("%s didn't allocate anything", path);
 }
 
+static void test_many_names_oom(void)
+{
+    uacpi_status st;
+    uacpi_u32 n;
+
+    for (n = 1;; n++) {
+        fail_nth_alloc(n);
+        st = uacpi_execute_simple(UACPI_NULL, "\\MANY");
+
+        if (cancel_alloc_failure())
+            break;
+
+        // Not an error if it's the hash table, that one is optional
+        if (st != UACPI_STATUS_OK && st != UACPI_STATUS_OUT_OF_MEMORY)
+            error("unexpected status at allocation %u", n);
+    }
+
+    ensure_ok_status(st);
+}
+
+// The address of the device is looked up when the region is first accessed
+static void test_pci_oom(void)
+{
+    uacpi_status st;
+    uacpi_u64 id;
+    uacpi_u32 n;
+
+    for (n = 1;; n++) {
+        fail_nth_alloc(n);
+        st = uacpi_eval_simple_integer(UACPI_NULL, "\\RPCI", &id);
+        cancel_alloc_failure();
+
+        if (st == UACPI_STATUS_OK)
+            break;
+        if (st != UACPI_STATUS_OUT_OF_MEMORY)
+            error("unexpected status at allocation %u", n);
+    }
+
+    if (id != 0xA000001C)
+        error("accessed the wrong PCI device after %u failures", n - 1);
+}
+
 void test_eval_oom(void)
 {
     static const char *const paths[] = { "\\PKG0", "\\RPKG", "\\RLCL" };
@@ -269,6 +311,8 @@ void test_eval_oom(void)
         fail_every_alloc(eval_object, paths[i]);
 
     fail_every_alloc(eval_cid, "\\DEV0");
+    test_many_names_oom();
+    test_pci_oom();
 }
 
 static uacpi_status check_removed_node(
