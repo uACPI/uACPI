@@ -3056,3 +3056,15 @@ void test_init_oom(void)
     ensure_ok_status(st);
     g_expect_virtual_addresses = false;
 }
+
+void test_load_fadt(void)
+{
+    uacpi_bool is_reduced;
+
+    // Whether the load itself succeeds is not important
+    uacpi_execute_simple(UACPI_NULL, "\\LDFA");
+
+    ensure_ok_status(uacpi_is_platform_reduced_hardware(&is_reduced));
+    if (is_reduced)
+        error("AML has replaced the FADT");
+}
