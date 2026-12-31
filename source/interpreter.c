@@ -5828,6 +5828,29 @@ method_dispatch_error:
     return ret;
 }
 
+static uacpi_status get_method_to_call(
+    struct op_context *op_ctx, uacpi_namespace_node *node,
+    uacpi_control_method **out_method
+)
+{
+    uacpi_object *obj;
+    uacpi_u8 num_args;
+
+    obj = uacpi_namespace_node_get_object_typed(node, UACPI_OBJECT_METHOD_BIT);
+    num_args = op_ctx->op->code - UACPI_AML_OP_InternalOpMethodCall0Args;
+
+    if (uacpi_unlikely(obj == UACPI_NULL || obj->method->args != num_args)) {
+        uacpi_error(
+            "method %.4s is gone after evaluating the arguments for it",
+            node->name.text
+        );
+        return UACPI_STATUS_AML_UNDEFINED_REFERENCE;
+    }
+
+    *out_method = obj->method;
+    return UACPI_STATUS_OK;
+}
+
 static void apply_tracked_pkg(
     struct call_frame *frame, struct op_context *op_ctx
 )
@@ -6425,7 +6448,10 @@ static uacpi_status exec_op(struct execution_context *ctx)
             struct uacpi_control_method *method;
 
             node = item_array_at(&op_ctx->items, 0)->node;
-            method = uacpi_namespace_node_get_object(node)->method;
+
+            ret = get_method_to_call(op_ctx, node, &method);
+            if (uacpi_unlikely_error(ret))
+                return ret;
 
             ret = prepare_method_call(
                 ctx, node, method, METHOD_CALL_AML, UACPI_NULL
