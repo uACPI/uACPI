@@ -722,18 +722,25 @@ static uacpi_status do_install_node_item(struct call_frame *frame,
                                          struct item *item)
 {
     uacpi_status ret;
+    uacpi_bool is_temporary;
+
+    is_temporary = !frame->method->named_objects_persist;
+
+    if (is_temporary) {
+        ret = temp_namespace_node_array_push(&frame->temp_nodes, item->node);
+        if (uacpi_unlikely_error(ret))
+            return ret;
+    }
 
     ret = uacpi_namespace_node_install(item->node->parent, item->node);
-    if (uacpi_unlikely_error(ret))
+    if (uacpi_unlikely_error(ret)) {
+        if (is_temporary)
+            temp_namespace_node_array_pop(&frame->temp_nodes);
         return ret;
+    }
 
-    if (!frame->method->named_objects_persist)
-        ret = temp_namespace_node_array_push(&frame->temp_nodes, item->node);
-
-    if (uacpi_likely_success(ret))
-        item->node = UACPI_NULL;
-
-    return ret;
+    item->node = UACPI_NULL;
+    return UACPI_STATUS_OK;
 }
 
 static uacpi_u8 peek_next_op(struct call_frame *frame, uacpi_aml_op *out_op)
