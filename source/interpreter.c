@@ -1327,7 +1327,6 @@ static uacpi_status handle_create_op_region(struct execution_context *ctx)
     if (uacpi_unlikely(node->object == UACPI_NULL))
         return UACPI_STATUS_OUT_OF_MEMORY;
 
-    uacpi_initialize_opregion_node(node);
     return UACPI_STATUS_OK;
 }
 
@@ -1426,7 +1425,6 @@ static uacpi_status handle_create_data_region(struct execution_context *ctx)
     if (uacpi_unlikely(node->object == UACPI_NULL))
         return UACPI_STATUS_OUT_OF_MEMORY;
 
-    uacpi_initialize_opregion_node(node);
     return UACPI_STATUS_OK;
 }
 
@@ -5876,6 +5874,32 @@ static uacpi_status get_method_to_call(
     return UACPI_STATUS_OK;
 }
 
+static uacpi_status install_named_object(
+    struct call_frame *frame, struct op_context *op_ctx, struct item *item
+)
+{
+    uacpi_status ret;
+    uacpi_namespace_node *node = item->node;
+
+    ret = do_install_node_item(frame, item);
+    if (uacpi_unlikely_error(ret)) {
+        uacpi_object_unref(node->object);
+        node->object = UACPI_NULL;
+        return ret;
+    }
+
+    switch (op_ctx->op->code) {
+    case UACPI_AML_OP_OpRegionOp:
+    case UACPI_AML_OP_DataRegionOp:
+        uacpi_initialize_opregion_node(node);
+        break;
+    default:
+        break;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
 static void apply_tracked_pkg(
     struct call_frame *frame, struct op_context *op_ctx
 )
@@ -6317,11 +6341,7 @@ static uacpi_status exec_op(struct execution_context *ctx)
 
         case UACPI_PARSE_OP_INSTALL_NAMESPACE_NODE:
             item = item_array_at(&op_ctx->items, op_decode_byte(op_ctx));
-            ret = do_install_node_item(frame, item);
-            if (uacpi_unlikely_error(ret) && item->node != UACPI_NULL) {
-                uacpi_object_unref(item->node->object);
-                item->node->object = UACPI_NULL;
-            }
+            ret = install_named_object(frame, op_ctx, item);
             break;
 
         case UACPI_PARSE_OP_OBJECT_TRANSFER_TO_PREV:
