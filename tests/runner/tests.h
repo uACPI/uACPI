@@ -8,6 +8,7 @@ void test_object_api(void);
 void test_invalid_cid(void);
 void test_eval_oom(void);
 void test_namespace_node_lifetime(void);
+void test_invalid_sleep_package(void);
 void test_object_refs_with_threads(void);
 void test_address_spaces(void);
 void test_gas_mappings(void);

@@ -10,6 +10,7 @@
 #include <uacpi/notify.h>
 #include <uacpi/opregion.h>
 #include <uacpi/resources.h>
+#include <uacpi/sleep.h>
 #include <uacpi/tables.h>
 #include <uacpi/types.h>
 #include <uacpi/utilities.h>
@@ -325,6 +326,17 @@ void test_namespace_node_lifetime(void)
     ));
 
     work_threads_stop();
+}
+
+void test_invalid_sleep_package(void)
+{
+    uacpi_status st;
+
+    ensure_ok_status(uacpi_prepare_for_sleep_state(UACPI_SLEEP_STATE_S3));
+
+    st = uacpi_prepare_for_sleep_state(UACPI_SLEEP_STATE_S4);
+    if (st != UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE)
+        error("unexpected status: %s", uacpi_status_to_string(st));
 }
 
 #define NUM_SHARED_OBJECTS 5000
