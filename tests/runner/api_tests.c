@@ -337,6 +337,23 @@ static uacpi_status check_removed_node(
     return UACPI_STATUS_OK;
 }
 
+static uacpi_status check_method_local_alias(
+    uacpi_handle opaque, uacpi_namespace_node *node, uacpi_u64 value
+)
+{
+    uacpi_u64 *out_value = opaque;
+    uacpi_namespace_node *alias;
+
+    UACPI_UNUSED(node);
+
+    if (uacpi_namespace_node_find(UACPI_NULL, "\\ALI0", &alias) !=
+        UACPI_STATUS_DENIED)
+        error("a method-local alias is visible to the host");
+
+    *out_value = value;
+    return uacpi_execute_simple(UACPI_NULL, "\\DONE");
+}
+
 void test_namespace_node_lifetime(void)
 {
     uacpi_namespace_node *node;
@@ -367,6 +384,17 @@ void test_namespace_node_lifetime(void)
         error("DEV2 wasn't notified");
     ensure_ok_status(uacpi_uninstall_notify_handler(
         uacpi_namespace_root(), check_removed_node
+    ));
+
+    ensure_ok_status(uacpi_install_notify_handler(
+        uacpi_namespace_root(), check_method_local_alias, &value
+    ));
+    ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\ALIA"));
+    ensure_ok_status(uacpi_kernel_wait_for_work_completion());
+    if (value != 0x81)
+        error("DEV3 wasn't notified");
+    ensure_ok_status(uacpi_uninstall_notify_handler(
+        uacpi_namespace_root(), check_method_local_alias
     ));
 
     work_threads_stop();
