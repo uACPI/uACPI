@@ -291,12 +291,14 @@ uacpi_status uacpi_string_to_integer(
         value = next;
     }
 
+    ret = UACPI_STATUS_OK;
+
 out:
     if (negative)
         value = 0 - value;
 
     *out_value = value;
-    if (max_chars == 0 || c == '\0')
+    if (c == '\0')
         ret = UACPI_STATUS_OK;
 
     return ret;
