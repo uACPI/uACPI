@@ -481,8 +481,10 @@ uacpi_status uacpi_set_table_installation_handler(
     if (uacpi_unlikely_error(ret))
         return ret;
 
-    if (installation_handler != UACPI_NULL && handler != UACPI_NULL)
+    if (installation_handler != UACPI_NULL && handler != UACPI_NULL) {
+        ret = UACPI_STATUS_ALREADY_EXISTS;
         goto out;
+    }
 
     installation_handler = handler;
 
