@@ -586,6 +586,25 @@ static void test_fadt_with_unmappable_dsdt(void)
     ensure_table_count(count);
 }
 
+static void test_fadt_with_fadt_as_dsdt(void)
+{
+    struct acpi_fadt fadt;
+    uacpi_size count;
+    uacpi_status st;
+
+    init_test_fadt(&fadt);
+    fadt.x_dsdt = (uintptr_t)&fadt;
+    fadt.hdr.checksum = gen_checksum(&fadt, sizeof(fadt));
+
+    count = uacpi_table_count();
+
+    st = uacpi_table_install(&fadt, UACPI_NULL);
+    if (st != UACPI_STATUS_INVALID_SIGNATURE)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+
+    ensure_table_count(count);
+}
+
 static void check_gas_width(
     const char *name, const struct acpi_gas *gas, uacpi_u8 expected
 )
@@ -1001,6 +1020,7 @@ static struct {
     { "reduced-hardware", test_reduced_hardware },
     { "misaligned-early-tables-buffer", test_misaligned_early_tables_buffer },
     { "fadt-with-unmappable-dsdt", test_fadt_with_unmappable_dsdt },
+    { "fadt-with-fadt-as-dsdt", test_fadt_with_fadt_as_dsdt },
     { "fadt-invalid-register-widths", test_fadt_invalid_register_widths },
     { "unprintable-table-ids", test_unprintable_table_ids },
     { "denied-firmware-tables", test_denied_firmware_tables },
