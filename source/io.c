@@ -377,12 +377,33 @@ static uacpi_bool field_fits(uacpi_field_unit *field, uacpi_u64 value)
     return value < ((uacpi_u64)1 << field->bit_length);
 }
 
+static uacpi_status lock_default_opregion(
+    uacpi_namespace_node *region, uacpi_bool *out_locked
+)
+{
+    uacpi_status ret;
+
+    if (!opregion_uses_default_handler(region))
+        return UACPI_STATUS_OK;
+
+    ret = uacpi_upgrade_to_opregion_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    *out_locked = opregion_uses_default_handler(region);
+    if (uacpi_unlikely(!*out_locked))
+        uacpi_release_opregion_lock();
+
+    return UACPI_STATUS_OK;
+}
+
 static uacpi_status access_field_unit(
     uacpi_field_unit *field, uacpi_u32 offset, uacpi_region_op op,
     struct uacpi_opregion_io_data data
 )
 {
     uacpi_status ret = UACPI_STATUS_OK;
+    uacpi_bool locked = UACPI_FALSE;
 
     switch (field->kind) {
     case UACPI_FIELD_UNIT_KIND_BANK:
@@ -442,7 +463,16 @@ static uacpi_status access_field_unit(
     if (uacpi_unlikely_error(ret))
         return ret;
 
-    return uacpi_dispatch_opregion_io(field, offset, op, data);
+    if (field->kind == UACPI_FIELD_UNIT_KIND_BANK)
+        ret = lock_default_opregion(field->bank_region, &locked);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    ret = uacpi_dispatch_opregion_io(field, offset, op, data);
+
+    if (locked)
+        uacpi_release_opregion_lock();
+    return ret;
 }
 
 #define SERIAL_HEADER_SIZE 2
