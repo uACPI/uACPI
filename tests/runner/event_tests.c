@@ -2520,3 +2520,18 @@ void test_state_reset_vs_notifications(void)
 {
     do_test_state_reset_vs_work(false);
 }
+
+/*
+ * Nothing but the SCI handler itself has to be waited for if there are no GPE
+ * blocks to uninstall.
+ */
+void test_state_reset_vs_sci(void)
+{
+    work_threads_start();
+
+    // The handler is stopped right before it reads PM1_EN
+    CHECK(fake_irq_raise_parked(FAKE_SCI_IRQ, FAKE_PM1A_EVT_BLK + 2));
+
+    uacpi_state_reset();
+    work_threads_stop();
+}

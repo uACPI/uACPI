@@ -108,6 +108,10 @@ static const struct api_test builtin_tests[] = {
         "mmio-pm1-event-block", test_mmio_pm1_evt_blk,
         API_TEST_MMIO_PM1_EVT_BLK
     },
+    {
+        "state-reset-waits-for-sci", test_state_reset_vs_sci,
+        API_TEST_NO_FADT_GPE_BLOCKS
+    },
     { "global-lock", test_global_lock, 0 },
     { "gas-mappings", test_gas_mappings, 0 },
     {

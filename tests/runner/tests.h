@@ -33,4 +33,5 @@ void test_mmio_pm1_evt_blk(void);
 void test_gpe_block_without_fadt_gpes(void);
 void test_state_reset_vs_gpe_work(void);
 void test_state_reset_vs_notifications(void);
+void test_state_reset_vs_sci(void);
 void test_aml_with_threads(void);
