@@ -3134,6 +3134,8 @@ void uacpi_deinitialize_events(void)
             handle_sci, g_uacpi_rt_ctx.sci_handle
         );
         g_uacpi_rt_ctx.sci_handle_valid = UACPI_FALSE;
+
+        uacpi_kernel_wait_for_work_completion();
     }
 
     /*
