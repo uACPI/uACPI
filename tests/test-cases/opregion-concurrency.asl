@@ -114,4 +114,19 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "OPRGCONC", 0xF0F0F0F0)
             Return (FLD6)
         }
     }
+
+    // A device that is overwritten when its region is detached
+    Device (OVR0) {
+        Name (_HID, "TEST0016")
+        OperationRegion (REG7, 0x83, 0, 1)
+        Field (REG7, ByteAcc, NoLock, Preserve) {
+            FLD7, 8,
+        }
+        Method (READ) {
+            Return (FLD7)
+        }
+        Method (OVER) {
+            CopyObject (Zero, \OVR0)
+        }
+    }
 }

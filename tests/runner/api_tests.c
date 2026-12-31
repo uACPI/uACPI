@@ -1972,6 +1972,45 @@ static void drain_uninstall_thread(void *opaque)
     mutex_unlock(&ctx->lock);
 }
 
+static uacpi_status overwrite_device_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    UACPI_UNUSED(op_data);
+
+    if (op == UACPI_REGION_OP_DETACH)
+        return uacpi_execute_simple(UACPI_NULL, "\\OVR0.OVER");
+
+    return UACPI_STATUS_OK;
+}
+
+// The previous handler gets rid of the device that a new one is installed to
+static void test_overwritten_device(void)
+{
+    uacpi_namespace_node *dev;
+    uacpi_u64 val;
+    uacpi_status st;
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\OVR0", &dev));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        uacpi_namespace_root(), DRAIN_ADDRESS_SPACE,
+        overwrite_device_handler, UACPI_NULL
+    ));
+    ensure_ok_status(uacpi_eval_simple_integer(
+        UACPI_NULL, "\\OVR0.READ", &val
+    ));
+
+    st = uacpi_install_address_space_handler(
+        dev, DRAIN_ADDRESS_SPACE, drain_test_handler, UACPI_NULL
+    );
+    if (st != UACPI_STATUS_NO_HANDLER)
+        error("unexpected status: %s", uacpi_status_to_string(st));
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        uacpi_namespace_root(), DRAIN_ADDRESS_SPACE, overwrite_device_handler
+    ));
+}
+
 struct self_uninstall_ctx {
     uacpi_namespace_node *dev;
     const char *path_to_read_on_attach;
@@ -2260,6 +2299,9 @@ void test_opregion_concurrency(void)
 
     // 6. A handler may uninstall itself in response to any DETACH
     test_self_uninstall();
+
+    // 7. A device might be gone by the time its regions have a new handler
+    test_overwritten_device();
 
     condvar_free(&drain.cv);
     mutex_free(&drain.lock);
