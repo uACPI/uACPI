@@ -927,6 +927,10 @@ static uacpi_status table_install_physical_with_origin_unlocked(
         ret = uacpi_check_table_signature(&hdr, expected_signature);
         if (uacpi_unlikely_error(ret))
             return ret;
+
+        if (uacpi_unlikely(uacpi_signatures_match(hdr.signature,
+                                                  ACPI_FADT_SIGNATURE)))
+            return UACPI_STATUS_INVALID_SIGNATURE;
     }
 
     if (installation_handler != UACPI_NULL || out_table != UACPI_NULL) {
