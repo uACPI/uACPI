@@ -26,7 +26,9 @@
 #define PCI_EXPANSION_ROM_REG 0x30
 #define PCI_INTERRUPT_LINE_REG 0x3C
 
-static uacpi_namespace_node *find_pci_root(uacpi_namespace_node *node)
+static uacpi_status find_pci_root(
+    uacpi_namespace_node *node, uacpi_namespace_node **out_root
+)
 {
     static const uacpi_char *pci_root_ids[] = {
         PCI_ROOT_PNP_ID,
@@ -34,14 +36,21 @@ static uacpi_namespace_node *find_pci_root(uacpi_namespace_node *node)
         UACPI_NULL
     };
     uacpi_namespace_node *parent = node->parent;
+    uacpi_status ret;
+    uacpi_bool matches;
 
     while (parent != uacpi_namespace_root()) {
-        if (uacpi_device_matches_pnp_id(parent, pci_root_ids)) {
+        ret = uacpi_match_pnp_id(parent, pci_root_ids, &matches);
+        if (uacpi_unlikely_error(ret))
+            return ret;
+
+        if (matches) {
             uacpi_trace(
                 "found a PCI root node %.4s controlling region %.4s",
                 parent->name.text, node->name.text
             );
-            return parent;
+            *out_root = parent;
+            return UACPI_STATUS_OK;
         }
 
         parent = parent->parent;
@@ -51,7 +60,8 @@ static uacpi_namespace_node *find_pci_root(uacpi_namespace_node *node)
         node, "unable to find PCI root controlling",
         UACPI_STATUS_NOT_FOUND
     );
-    return node;
+    *out_root = node;
+    return UACPI_STATUS_OK;
 }
 
 enum pci_region_state {
@@ -347,6 +357,8 @@ static uacpi_status pci_region_find_devices(
             break;
 
         ret = pci_region_device_init(&ctx->devices[ctx->num_devices], node);
+        if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+            return ret;
         if (ret != UACPI_STATUS_OK)
             break;
 
@@ -357,6 +369,8 @@ static uacpi_status pci_region_find_devices(
         return UACPI_STATUS_OK;
 
     ret = pci_region_device_init(&ctx->devices[0], pci_root);
+    if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        return ret;
     if (ret != UACPI_STATUS_OK) {
         uacpi_trace(
             "unable to determine the PCI address of %.4s",
@@ -377,7 +391,9 @@ static uacpi_status pci_region_attach(uacpi_region_attach_data *data)
     uacpi_status ret;
 
     node = data->region_node;
-    pci_root = find_pci_root(node);
+    ret = find_pci_root(node, &pci_root);
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
     /*
      * Find the actual device object that is supposed to be controlling
@@ -414,19 +430,25 @@ static uacpi_status pci_region_attach(uacpi_region_attach_data *data)
     ret = uacpi_eval_simple_integer(pci_root, "_SEG", &value);
     if (ret == UACPI_STATUS_OK)
         ctx->root_address.segment = value;
+    else if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        goto out_free;
 
     ret = uacpi_eval_simple_integer(pci_root, "_BBN", &value);
     if (ret == UACPI_STATUS_OK)
         ctx->root_address.bus = value;
+    else if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        goto out_free;
 
     ret = pci_region_find_devices(ctx, pci_root, device);
-    if (uacpi_unlikely_error(ret)) {
-        uacpi_free(ctx, sizeof(*ctx));
-        return ret;
-    }
+    if (uacpi_unlikely_error(ret))
+        goto out_free;
 
     data->out_region_context = ctx;
     return UACPI_STATUS_OK;
+
+out_free:
+    pci_region_ctx_free(ctx);
+    return ret;
 }
 
 static uacpi_status pci_region_detach(uacpi_region_detach_data *data)

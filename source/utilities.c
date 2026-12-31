@@ -920,37 +920,49 @@ void uacpi_free_namespace_node_info(uacpi_namespace_node_info *info)
     uacpi_free(info, info->size);
 }
 
-uacpi_bool uacpi_device_matches_pnp_id(
-    uacpi_namespace_node *node, const uacpi_char *const *ids
+uacpi_status uacpi_match_pnp_id(
+    uacpi_namespace_node *node, const uacpi_char *const *ids,
+    uacpi_bool *out_matches
 )
 {
-    uacpi_status st;
-    uacpi_bool ret = UACPI_FALSE;
+    uacpi_status ret;
     uacpi_id_string *id = UACPI_NULL;
     uacpi_pnp_id_list *id_list = UACPI_NULL;
+    uacpi_size i;
 
-    st = uacpi_eval_hid(node, &id);
-    if (st == UACPI_STATUS_OK && matches_any(id, ids)) {
-        ret = UACPI_TRUE;
+    *out_matches = UACPI_FALSE;
+
+    ret = uacpi_eval_hid(node, &id);
+    if (ret == UACPI_STATUS_OK)
+        *out_matches = matches_any(id, ids);
+    if (*out_matches || ret == UACPI_STATUS_OUT_OF_MEMORY)
         goto out;
-    }
 
-    st = uacpi_eval_cid(node, &id_list);
-    if (st == UACPI_STATUS_OK) {
-        uacpi_size i;
+    ret = uacpi_eval_cid(node, &id_list);
+    if (ret != UACPI_STATUS_OK)
+        goto out;
 
-        for (i = 0; i < id_list->num_ids; ++i) {
-            if (matches_any(&id_list->ids[i], ids)) {
-                ret = UACPI_TRUE;
-                goto out;
-            }
-        }
-    }
+    for (i = 0; i < id_list->num_ids && !*out_matches; ++i)
+        *out_matches = matches_any(&id_list->ids[i], ids);
 
 out:
     uacpi_free_id_string(id);
     uacpi_free_pnp_id_list(id_list);
-    return ret;
+
+    if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        return ret;
+
+    return UACPI_STATUS_OK;
+}
+
+uacpi_bool uacpi_device_matches_pnp_id(
+    uacpi_namespace_node *node, const uacpi_char *const *ids
+)
+{
+    uacpi_bool matches;
+
+    uacpi_match_pnp_id(node, ids, &matches);
+    return matches;
 }
 
 struct device_find_ctx {

@@ -53,4 +53,13 @@ uacpi_bool uacpi_is_printable_char(uacpi_char c);
 
 void uacpi_free_dynamic_string(const uacpi_char *str);
 
+#ifndef UACPI_BAREBONES_MODE
+
+uacpi_status uacpi_match_pnp_id(
+    uacpi_namespace_node *node, const uacpi_char *const *ids,
+    uacpi_bool *out_matches
+);
+
+#endif // !UACPI_BAREBONES_MODE
+
 #define UACPI_NANOSECONDS_PER_SEC (1000ull * 1000ull * 1000ull)
