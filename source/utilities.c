@@ -813,7 +813,7 @@ uacpi_status uacpi_get_namespace_node_info(
     uacpi_namespace_node *node, uacpi_namespace_node_info **out_info
 )
 {
-    uacpi_status ret = UACPI_STATUS_OK;
+    uacpi_status ret;
     uacpi_u32 size = sizeof(uacpi_namespace_node_info);
     uacpi_object *obj;
     uacpi_namespace_node_info *info;
@@ -824,9 +824,9 @@ uacpi_status uacpi_get_namespace_node_info(
     uacpi_u8 flags = 0;
     uacpi_u8 sxd[4], sxw[5];
 
-    obj = uacpi_namespace_node_get_object(node);
-    if (uacpi_unlikely(obj == UACPI_NULL))
-        return UACPI_STATUS_INVALID_ARGUMENT;
+    ret = uacpi_namespace_node_acquire_object(node, &obj);
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
     if (obj->type == UACPI_OBJECT_DEVICE ||
         obj->type == UACPI_OBJECT_PROCESSOR) {
@@ -902,6 +902,7 @@ out:
         *out_info = info;
     }
 
+    uacpi_object_unref(obj);
     uacpi_free_id_string(hid);
     uacpi_free_id_string(uid);
     uacpi_free_id_string(cls);
