@@ -151,6 +151,7 @@ static uacpi_bool firmware_table_install_failed(uacpi_status ret)
     case UACPI_STATUS_OK:
     case UACPI_STATUS_OVERRIDDEN:
     case UACPI_STATUS_DENIED:
+    case UACPI_STATUS_INVALID_TABLE_LENGTH:
         return UACPI_FALSE;
     default:
         return UACPI_TRUE;
@@ -917,6 +918,7 @@ static uacpi_status table_install_physical_with_origin_unlocked(
             "bogus table '%.4s' (0x%016"UACPI_PRIX64") size: %u bytes",
             printable_hdr.signature, UACPI_FMT64(phys), hdr.length
         );
+        return UACPI_STATUS_INVALID_TABLE_LENGTH;
     }
 
     if (expected_signature != UACPI_NULL) {
