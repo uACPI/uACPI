@@ -235,6 +235,7 @@ static uacpi_status get_slp_type_for_state(
                 "invalid object type at pkg[0] => %s when evaluating %s",
                 uacpi_object_type_to_string(obj0->type), path
             );
+            ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
             goto out;
         }
 
