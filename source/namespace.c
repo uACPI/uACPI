@@ -758,16 +758,17 @@ uacpi_status uacpi_namespace_node_resolve(
     uacpi_namespace_node **out_node
 )
 {
-    uacpi_namespace_node *cur_node = parent;
+    uacpi_namespace_node *cur_node;
     uacpi_status ret = UACPI_STATUS_OK;
     const uacpi_char *cursor = path;
     uacpi_size bytes_left;
     uacpi_char prev_char = 0;
     uacpi_bool single_nameseg = UACPI_TRUE;
 
-    if (cur_node == UACPI_NULL)
-        cur_node = uacpi_namespace_root();
+    if (parent == UACPI_NULL)
+        parent = uacpi_namespace_root();
 
+    cur_node = parent;
     bytes_left = uacpi_strlen(path);
 
     if (should_lock == UACPI_SHOULD_LOCK_YES) {
