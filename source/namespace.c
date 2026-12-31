@@ -409,6 +409,7 @@ void uacpi_deinitialize_namespace(void)
 {
     uacpi_status ret;
     uacpi_namespace_node *current, *next = UACPI_NULL;
+    enum uacpi_predefined_namespace ns;
     uacpi_u32 depth = 1;
 
     current = uacpi_namespace_root();
@@ -449,8 +450,10 @@ void uacpi_deinitialize_namespace(void)
         // This node has no children, move on to its peer
     }
 
-    namespace_node_detach_object(uacpi_namespace_root());
-    free_namespace_node(uacpi_namespace_root());
+    for (ns = 0; ns <= UACPI_PREDEFINED_NAMESPACE_MAX; ns++) {
+        namespace_node_detach_object(&predefined_namespaces[ns]);
+        free_namespace_node(&predefined_namespaces[ns]);
+    }
 
     if (ret == UACPI_STATUS_OK)
         uacpi_namespace_write_unlock();
