@@ -395,11 +395,8 @@ static void free_plain_no_recurse(uacpi_object *obj, struct free_queue *queue)
 {
     switch (obj->type) {
     case UACPI_OBJECT_PACKAGE:
-        if (uacpi_shareable_unref(obj->package) > 1)
-            break;
-
-        if (uacpi_unlikely(!free_queue_push(queue,
-                                            obj->package))) {
+        if (uacpi_shareable_unref(obj->package) == 1 &&
+            uacpi_unlikely(!free_queue_push(queue, obj->package))) {
             uacpi_warn(
                 "unable to free nested package @%p: not enough memory",
                 obj->package
