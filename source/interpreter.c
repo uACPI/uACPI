@@ -1801,11 +1801,14 @@ static uacpi_u32 get_field_length(struct item *item)
     return pkg->end - pkg->begin;
 }
 
+#define MAX_FIELD_DEPTH 8
+
 struct field_specific_data {
     uacpi_namespace_node *region;
     struct uacpi_field_unit *field0;
     struct uacpi_field_unit *field1;
     uacpi_u64 value;
+    uacpi_u32 depth;
 };
 
 static uacpi_status ensure_is_a_field_unit(uacpi_namespace_node *node,
@@ -1877,6 +1880,7 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
             return ret;
 
         field_data.value = item_array_at(&op_ctx->items, i++)->obj->integer;
+        field_data.depth = field_data.field0->depth + 1;
         break;
 
     case UACPI_AML_OP_IndexFieldOp:
@@ -1889,10 +1893,21 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
         ret = ensure_is_a_field_unit(node, &field_data.field1);
         if (uacpi_unlikely_error(ret))
             return ret;
+
+        field_data.depth = UACPI_MAX(
+            field_data.field0->depth, field_data.field1->depth
+        ) + 1;
         break;
 
     default:
         return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (uacpi_unlikely(field_data.depth > MAX_FIELD_DEPTH)) {
+        uacpi_error(
+            "too many levels of nested fields (more than %d)", MAX_FIELD_DEPTH
+        );
+        return UACPI_STATUS_AML_BAD_ENCODING;
     }
 
     /*
@@ -1943,6 +1958,7 @@ static uacpi_status handle_create_field(struct execution_context *ctx)
             field->lock_rule = lock_rule;
             field->attributes = access_attrib;
             field->access_length = access_length;
+            field->depth = field_data.depth;
 
             /*
              * 0 AnyAcc

@@ -259,6 +259,8 @@ typedef struct uacpi_field_unit {
     uacpi_u8 access_width_bytes;
     uacpi_u8 access_length;
 
+    uacpi_u8 depth;
+
     uacpi_u8 attributes : 4;
     uacpi_u8 update_rule : 2;
     uacpi_u8 kind : 2;
