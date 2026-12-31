@@ -3177,6 +3177,8 @@ void uacpi_deinitialize_events(void)
             uacpi_uninstall_fixed_event_handler(i);
     }
 
+    uacpi_memzero(&fixed_event_handlers, sizeof(fixed_event_handlers));
+
     if (g_gpe_state_slock != UACPI_NULL) {
         uacpi_kernel_free_spinlock(g_gpe_state_slock);
         g_gpe_state_slock = UACPI_NULL;
