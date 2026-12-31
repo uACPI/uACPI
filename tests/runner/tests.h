@@ -19,6 +19,7 @@ void test_global_lock_nesting(void);
 void test_aml_mutex_api(void);
 void test_opregion_concurrency(void);
 void test_reg_opregions(void);
+void test_replaced_regions(void);
 void test_namespace_node_user_data(void);
 void test_bad_checksum_tables(void);
 void test_notify_install_oom(void);

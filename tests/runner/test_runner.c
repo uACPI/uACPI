@@ -60,6 +60,7 @@ static const struct api_test {
     { "check-aml-mutex-api", test_aml_mutex_api, 0 },
     { "check-opregion-concurrency", test_opregion_concurrency, 0 },
     { "check-reg-opregions", test_reg_opregions, API_TEST_NO_EC_HANDLER },
+    { "check-replaced-regions", test_replaced_regions, 0 },
 #ifdef UACPI_PHYS_ADDR_IS_32BITS
     { "check-mappings-above-4gib", test_mappings_above_4gib, 0 },
 #endif

@@ -2834,3 +2834,70 @@ void test_regions_of_4gib_or_more(void)
     ensure_status(st, UACPI_STATUS_OUT_OF_MEMORY);
 }
 #endif
+
+#define REPLACED_ADDRESS_SPACE 0x84
+
+static uacpi_status replaced_region_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    switch (op) {
+    case UACPI_REGION_OP_ATTACH:
+    case UACPI_REGION_OP_DETACH:
+    case UACPI_REGION_OP_WRITE:
+        return UACPI_STATUS_OK;
+    case UACPI_REGION_OP_READ: {
+        uacpi_region_rw_data *rw = op_data;
+
+        rw->value = 0;
+        return uacpi_execute_simple(UACPI_NULL, rw->handler_context);
+    }
+    default:
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+}
+
+static uacpi_status unexpected_ffixedhw_handler(
+    uacpi_region_op op, uacpi_handle op_data
+)
+{
+    UACPI_UNUSED(op_data);
+
+    if (op == UACPI_REGION_OP_FFIXEDHW_COMMAND)
+        error("sent a command to a region that has replaced another one");
+
+    return UACPI_STATUS_OK;
+}
+
+static void check_replaced_region(
+    const char *device, const char *access, char *replace
+)
+{
+    uacpi_namespace_node *node;
+    uacpi_status st;
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, device, &node));
+    ensure_ok_status(uacpi_install_address_space_handler(
+        node, REPLACED_ADDRESS_SPACE, replaced_region_handler, replace
+    ));
+
+    st = uacpi_execute_simple(UACPI_NULL, access);
+    if (st != UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE)
+        error("%s: unexpected status: %s", access, uacpi_status_to_string(st));
+
+    ensure_ok_status(uacpi_uninstall_address_space_handler(
+        node, REPLACED_ADDRESS_SPACE, replaced_region_handler
+    ));
+}
+
+void test_replaced_regions(void)
+{
+    ensure_ok_status(uacpi_install_address_space_handler(
+        uacpi_namespace_root(), UACPI_ADDRESS_SPACE_FFIXEDHW,
+        unexpected_ffixedhw_handler, UACPI_NULL
+    ));
+
+    // Both take more than one access, the first one replaces the region
+    check_replaced_region("\\DEV0", "\\DEV0.READ", "\\DEV0.REPL");
+    check_replaced_region("\\DEV1", "\\DEV1.WRIT", "\\DEV1.REPL");
+}
