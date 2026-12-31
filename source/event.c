@@ -2887,8 +2887,9 @@ static uacpi_status initialize_gpes(void)
             uacpi_error(
                 "FADT GPE block 1 [%d->%d] collides with GPE block 0 "
                 "[%d->%d], ignoring",
-                0, gpe0_regs * EVENTS_PER_GPE_REGISTER, fadt->gpe1_base,
-                gpe1_regs * EVENTS_PER_GPE_REGISTER
+                fadt->gpe1_base,
+                fadt->gpe1_base + gpe1_regs * EVENTS_PER_GPE_REGISTER,
+                0, gpe0_regs * EVENTS_PER_GPE_REGISTER
             );
             gpe1_regs = 0;
             goto out;
