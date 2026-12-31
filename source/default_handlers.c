@@ -86,6 +86,7 @@ struct pci_region_ctx {
      */
     struct pci_region_device *devices;
     uacpi_size num_devices;
+    uacpi_size max_devices;
 
     // The outcome of the last access
     uacpi_pci_address address;
@@ -274,26 +275,17 @@ static void pci_region_ctx_free(struct pci_region_ctx *ctx)
         pci_region_device_close(&ctx->devices[i]);
 
     if (ctx->devices != UACPI_NULL)
-        uacpi_free(ctx->devices, ctx->num_devices * sizeof(*ctx->devices));
+        uacpi_free(ctx->devices, ctx->max_devices * sizeof(*ctx->devices));
 
     uacpi_free(ctx, sizeof(*ctx));
 }
 
-/*
- * Collect the devices below 'pci_root' that lead to 'device' for as long as
- * they have an _ADR, see pci_region_resolve() for why. If 'out' is NULL the
- * devices are only counted.
- */
-static uacpi_size pci_region_collect_devices(
-    uacpi_namespace_node *pci_root, uacpi_namespace_node *device,
-    struct pci_region_device *out
+static uacpi_size pci_region_device_depth(
+    uacpi_namespace_node *pci_root, uacpi_namespace_node *device
 )
 {
     uacpi_namespace_node *node;
-    uacpi_size depth = 0, count = 0, i;
-    uacpi_object_type type;
-    uacpi_status ret;
-    uacpi_u64 adr;
+    uacpi_size depth = 0;
 
     for (node = device; node != UACPI_NULL && node != pci_root;
          node = node->parent)
@@ -301,7 +293,49 @@ static uacpi_size pci_region_collect_devices(
 
     // There's no root above the device, the best we can do is use its _ADR
     if (node == UACPI_NULL)
-        depth = 1;
+        return 1;
+
+    return depth;
+}
+
+static uacpi_status pci_region_device_init(
+    struct pci_region_device *dev, uacpi_namespace_node *node
+)
+{
+    uacpi_status ret;
+    uacpi_u64 adr;
+
+    ret = uacpi_eval_simple_integer(node, "_ADR", &adr);
+    if (ret != UACPI_STATUS_OK)
+        return ret;
+
+    dev->function = (adr >> 0)  & 0xFF;
+    dev->device   = (adr >> 16) & 0xFF;
+    return UACPI_STATUS_OK;
+}
+
+/*
+ * Collect the devices below 'pci_root' that lead to 'device' for as long as
+ * they have an _ADR, see pci_region_resolve() for why.
+ */
+static uacpi_status pci_region_find_devices(
+    struct pci_region_ctx *ctx, uacpi_namespace_node *pci_root,
+    uacpi_namespace_node *device
+)
+{
+    uacpi_namespace_node *node;
+    uacpi_size depth, i;
+    uacpi_object_type type;
+    uacpi_status ret;
+
+    depth = pci_region_device_depth(pci_root, device);
+    ctx->max_devices = UACPI_MAX(depth, 1);
+
+    ctx->devices = uacpi_kernel_alloc_zeroed(
+        ctx->max_devices * sizeof(*ctx->devices)
+    );
+    if (uacpi_unlikely(ctx->devices == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
 
     while (depth-- != 0) {
         node = device;
@@ -312,44 +346,17 @@ static uacpi_size pci_region_collect_devices(
         if (ret != UACPI_STATUS_OK || type != UACPI_OBJECT_DEVICE)
             break;
 
-        ret = uacpi_eval_simple_integer(node, "_ADR", &adr);
+        ret = pci_region_device_init(&ctx->devices[ctx->num_devices], node);
         if (ret != UACPI_STATUS_OK)
             break;
 
-        if (out != UACPI_NULL) {
-            out[count].function = (adr >> 0)  & 0xFF;
-            out[count].device   = (adr >> 16) & 0xFF;
-        }
-        count++;
+        ctx->num_devices++;
     }
 
-    return count;
-}
-
-static uacpi_status pci_region_find_devices(
-    struct pci_region_ctx *ctx, uacpi_namespace_node *pci_root,
-    uacpi_namespace_node *device
-)
-{
-    struct pci_region_device *devices;
-    uacpi_size count;
-    uacpi_status ret;
-    uacpi_u64 adr;
-
-    count = pci_region_collect_devices(pci_root, device, UACPI_NULL);
-    if (count != 0) {
-        devices = uacpi_kernel_alloc_zeroed(count * sizeof(*devices));
-        if (uacpi_unlikely(devices == UACPI_NULL))
-            return UACPI_STATUS_OUT_OF_MEMORY;
-
-        ctx->devices = devices;
-        ctx->num_devices = pci_region_collect_devices(
-            pci_root, device, devices
-        );
+    if (ctx->num_devices != 0)
         return UACPI_STATUS_OK;
-    }
 
-    ret = uacpi_eval_simple_integer(pci_root, "_ADR", &adr);
+    ret = pci_region_device_init(&ctx->devices[0], pci_root);
     if (ret != UACPI_STATUS_OK) {
         uacpi_trace(
             "unable to determine the PCI address of %.4s",
@@ -358,14 +365,6 @@ static uacpi_status pci_region_find_devices(
         return UACPI_STATUS_OK;
     }
 
-    devices = uacpi_kernel_alloc_zeroed(sizeof(*devices));
-    if (uacpi_unlikely(devices == UACPI_NULL))
-        return UACPI_STATUS_OUT_OF_MEMORY;
-
-    devices->function = (adr >> 0)  & 0xFF;
-    devices->device   = (adr >> 16) & 0xFF;
-
-    ctx->devices = devices;
     ctx->num_devices = 1;
     return UACPI_STATUS_OK;
 }
