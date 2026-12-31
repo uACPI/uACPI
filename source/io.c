@@ -379,7 +379,7 @@ static uacpi_bool field_fits(uacpi_field_unit *field, uacpi_u64 value)
 
 static uacpi_status access_field_unit(
     uacpi_field_unit *field, uacpi_u32 offset, uacpi_region_op op,
-    union uacpi_opregion_io_data data
+    struct uacpi_opregion_io_data data
 )
 {
     uacpi_status ret = UACPI_STATUS_OK;
@@ -520,7 +520,7 @@ static uacpi_status handle_special_field(
     uacpi_operation_region *region;
     uacpi_u64 in_out;
     uacpi_data_view wtr_buffer;
-    union uacpi_opregion_io_data data;
+    struct uacpi_opregion_io_data data = { 0 };
 
     *did_handle = UACPI_FALSE;
 
@@ -588,6 +588,7 @@ do_wtr:
         wtr_buffer.data, buf.const_data, wtr_buffer.length, buf.length
     );
     data.buffer = wtr_buffer;
+    data.is_buffer = UACPI_TRUE;
     ret = access_field_unit(
         field, field->byte_offset,
         op, data
@@ -636,7 +637,7 @@ static uacpi_status do_read_misaligned_field_unit(
     reads_to_do /= width_access_bits;
 
     while (reads_to_do-- > 0) {
-        union uacpi_opregion_io_data data;
+        struct uacpi_opregion_io_data data = { 0 };
 
         src_span.length = UACPI_MIN(
             bits_left, width_access_bits - src_span.index
@@ -704,7 +705,7 @@ uacpi_status uacpi_read_field_unit(
         field_byte_length <= field->access_width_bytes)
     {
         uacpi_u64 out;
-        union uacpi_opregion_io_data data;
+        struct uacpi_opregion_io_data data = { 0 };
 
         data.integer = &out;
         ret = access_field_unit(
@@ -750,7 +751,7 @@ static uacpi_status write_generic_field_unit(
     bits_left = field->bit_length;
 
     while (bits_left) {
-        union uacpi_opregion_io_data data;
+        struct uacpi_opregion_io_data data = { 0 };
 
         in = 0;
         dst_span.length = UACPI_MIN(

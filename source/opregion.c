@@ -82,7 +82,7 @@ void uacpi_trace_region_error(
 
 static void trace_region_io(
     uacpi_field_unit *field, uacpi_address_space space, uacpi_u64 offset,
-    uacpi_region_op op, union uacpi_opregion_io_data data
+    uacpi_region_op op, struct uacpi_opregion_io_data data
 )
 {
     const uacpi_char *path;
@@ -1453,7 +1453,7 @@ static uacpi_bool is_qword_system_io(
 
 uacpi_status uacpi_dispatch_opregion_io(
     uacpi_field_unit *field, uacpi_u32 offset, uacpi_region_op op,
-    union uacpi_opregion_io_data data
+    struct uacpi_opregion_io_data data
 )
 {
     uacpi_status ret;
@@ -1499,6 +1499,16 @@ uacpi_status uacpi_dispatch_opregion_io(
      */
     if (uacpi_unlikely(handler == UACPI_NULL))
         return UACPI_STATUS_NO_HANDLER;
+
+    if (uacpi_unlikely(
+        uacpi_is_buffer_access_address_space(space) != data.is_buffer
+    )) {
+        ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+        uacpi_trace_region_error(
+            field->region, "unexpected address space of", ret
+        );
+        return ret;
+    }
 
     abs_offset = region->offset + offset;
     offset_end += field->access_width_bytes;

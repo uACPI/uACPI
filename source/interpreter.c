@@ -4469,6 +4469,11 @@ static uacpi_status handle_field_read(struct execution_context *ctx)
     if (wtr_response.data != UACPI_NULL) {
         uacpi_buffer *buf;
 
+        if (uacpi_unlikely(dst != UACPI_NULL)) {
+            uacpi_free(wtr_response.data, wtr_response.length);
+            return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+        }
+
         buf = dst_obj->buffer;
         buf->data = wtr_response.data;
         buf->size = wtr_response.length;

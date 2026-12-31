@@ -44,14 +44,17 @@ void uacpi_install_default_address_space_handlers(void);
 
 uacpi_bool uacpi_is_buffer_access_address_space(uacpi_address_space space);
 
-union uacpi_opregion_io_data {
-    uacpi_u64 *integer;
-    uacpi_data_view buffer;
+struct uacpi_opregion_io_data {
+    union {
+        uacpi_u64 *integer;
+        uacpi_data_view buffer;
+    };
+    uacpi_bool is_buffer;
 };
 
 uacpi_status uacpi_dispatch_opregion_io(
     uacpi_field_unit *field, uacpi_u32 offset,
-    uacpi_region_op op, union uacpi_opregion_io_data data
+    uacpi_region_op op, struct uacpi_opregion_io_data data
 );
 
 #endif // !UACPI_BAREBONES_MODE
