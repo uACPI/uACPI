@@ -764,6 +764,26 @@ uacpi_bool uacpi_address_space_handler_is_default(
     return handler->flags & UACPI_ADDRESS_SPACE_HANDLER_DEFAULT;
 }
 
+static uacpi_address_space_handlers *extract_handlers(
+    uacpi_namespace_node *node
+)
+{
+    uacpi_object *handlers_obj;
+
+    if (node == uacpi_namespace_root())
+        return g_uacpi_rt_ctx.root_object->address_space_handlers;
+
+    handlers_obj = uacpi_namespace_node_get_object_typed(
+        node,
+        UACPI_OBJECT_DEVICE_BIT | UACPI_OBJECT_THERMAL_ZONE_BIT |
+        UACPI_OBJECT_PROCESSOR_BIT
+    );
+    if (uacpi_unlikely(handlers_obj == UACPI_NULL))
+        return UACPI_NULL;
+
+    return handlers_obj->address_space_handlers;
+}
+
 enum opregion_iter_action {
     OPREGION_ITER_ACTION_UNINSTALL,
     OPREGION_ITER_ACTION_INSTALL,
@@ -773,15 +793,21 @@ struct opregion_iter_ctx {
     enum opregion_iter_action action;
     uacpi_address_space_handler *handler;
 
-    // The handlers of the device that the above is installed for
-    uacpi_address_space_handlers *handlers;
+    // The device that the above is installed for
+    uacpi_namespace_node *device_node;
 
     uacpi_bool must_restart;
 };
 
 static uacpi_bool handler_is_installed(struct opregion_iter_ctx *ctx)
 {
-    return find_handler(ctx->handlers, ctx->handler->space) == ctx->handler;
+    uacpi_address_space_handlers *handlers;
+
+    handlers = extract_handlers(ctx->device_node);
+    if (uacpi_unlikely(handlers == UACPI_NULL))
+        return UACPI_FALSE;
+
+    return find_handler(handlers, ctx->handler->space) == ctx->handler;
 }
 
 static uacpi_iteration_decision do_install_or_uninstall_handler(
@@ -1099,26 +1125,6 @@ static uacpi_status reg_opregions(
     return UACPI_STATUS_OK;
 }
 
-static uacpi_address_space_handlers *extract_handlers(
-    uacpi_namespace_node *node
-)
-{
-    uacpi_object *handlers_obj;
-
-    if (node == uacpi_namespace_root())
-        return g_uacpi_rt_ctx.root_object->address_space_handlers;
-
-    handlers_obj = uacpi_namespace_node_get_object_typed(
-        node,
-        UACPI_OBJECT_DEVICE_BIT | UACPI_OBJECT_THERMAL_ZONE_BIT |
-        UACPI_OBJECT_PROCESSOR_BIT
-    );
-    if (uacpi_unlikely(handlers_obj == UACPI_NULL))
-        return UACPI_NULL;
-
-    return handlers_obj->address_space_handlers;
-}
-
 uacpi_status uacpi_reg_opregions(
     uacpi_namespace_node *node, enum uacpi_address_space space,
     uacpi_u32 max_depth
@@ -1229,7 +1235,7 @@ static uacpi_status do_install_address_space_handler(
     uacpi_shareable_ref(new_handler);
 
     iter_ctx.handler = new_handler;
-    iter_ctx.handlers = handlers;
+    iter_ctx.device_node = device_node;
     iter_ctx.action = OPREGION_ITER_ACTION_INSTALL;
 
     uacpi_namespace_do_for_each_child(
@@ -1359,7 +1365,7 @@ uacpi_status uacpi_uninstall_address_space_handler(
     }
 
     iter_ctx.handler = this_handler;
-    iter_ctx.handlers = handlers;
+    iter_ctx.device_node = device_node;
     iter_ctx.action = OPREGION_ITER_ACTION_UNINSTALL;
 
     do {
