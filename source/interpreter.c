@@ -4678,7 +4678,12 @@ static uacpi_status method_set_ret_object(
 
 static uacpi_status handle_return(struct execution_context *ctx)
 {
-    ctx->cur_frame->code_offset = ctx->cur_frame->method->size;
+    struct call_frame *frame = ctx->cur_frame;
+
+    while (code_block_array_size(&frame->code_blocks) > 1)
+        frame_reset_post_end_block(ctx, ctx->cur_block->type);
+
+    frame->code_offset = frame->method->size;
 
     return method_set_ret_object(
         ctx, item_array_at(&ctx->cur_op_ctx->items, 0)->obj
