@@ -270,6 +270,63 @@ void test_eval_oom(void)
     fail_every_alloc(eval_cid, "\\DEV0");
 }
 
+static uacpi_status check_removed_node(
+    uacpi_handle opaque, uacpi_namespace_node *node, uacpi_u64 value
+)
+{
+    uacpi_u64 *out_value = opaque;
+    uacpi_namespace_node *parent;
+    const uacpi_char *path;
+
+    // Wait for the method that has created the node to finish
+    while (uacpi_namespace_node_find(UACPI_NULL, "\\DEV1", &parent) !=
+           UACPI_STATUS_NOT_FOUND)
+        millisecond_sleep(1);
+
+    path = uacpi_namespace_node_generate_absolute_path(node);
+    if (path == UACPI_NULL || strcmp(path, "\\DEV1.DEV2") != 0)
+        error("unexpected path of a removed node");
+    uacpi_free_absolute_path(path);
+
+    *out_value = value;
+    return UACPI_STATUS_OK;
+}
+
+void test_namespace_node_lifetime(void)
+{
+    uacpi_namespace_node *node;
+    uacpi_namespace_node_info *info;
+    uacpi_u64 value = 0;
+    uacpi_status st;
+
+    st = uacpi_namespace_node_resolve_from_aml_namepath(
+        UACPI_NULL, "NOPE", &node
+    );
+    if (st != UACPI_STATUS_NOT_FOUND)
+        error("unexpected status: %s", uacpi_status_to_string(st));
+
+    ensure_ok_status(uacpi_namespace_node_find(UACPI_NULL, "\\DEV0", &node));
+    ensure_ok_status(uacpi_get_namespace_node_info(node, &info));
+    if (info->type != UACPI_OBJECT_DEVICE)
+        error("DEV0 has an unexpected type %d", info->type);
+    uacpi_free_namespace_node_info(info);
+
+    work_threads_start();
+
+    ensure_ok_status(uacpi_install_notify_handler(
+        uacpi_namespace_root(), check_removed_node, &value
+    ));
+    ensure_ok_status(uacpi_execute_simple(UACPI_NULL, "\\NTFY"));
+    ensure_ok_status(uacpi_kernel_wait_for_work_completion());
+    if (value != 0x80)
+        error("DEV2 wasn't notified");
+    ensure_ok_status(uacpi_uninstall_notify_handler(
+        uacpi_namespace_root(), check_removed_node
+    ));
+
+    work_threads_stop();
+}
+
 #define NUM_SHARED_OBJECTS 5000
 static uacpi_object *g_shared_objects[NUM_SHARED_OBJECTS];
 

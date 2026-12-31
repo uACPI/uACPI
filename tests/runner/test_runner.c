@@ -49,6 +49,7 @@ static const struct api_test {
     { "check-object-api-works", test_object_api, 0 },
     { "check-invalid-cid", test_invalid_cid, 0 },
     { "check-eval-handles-oom", test_eval_oom, 0 },
+    { "check-namespace-node-lifetime", test_namespace_node_lifetime, 0 },
     {
         "check-object-refs-with-threads",
         test_object_refs_with_threads, 0
