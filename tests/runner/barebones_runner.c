@@ -783,6 +783,10 @@ static void test_denied_firmware_tables(void)
     st = uacpi_set_table_installation_handler(deny_test_tables);
     ensure_ok_status(st);
 
+    st = uacpi_set_table_installation_handler(deny_test_tables);
+    if (st != UACPI_STATUS_ALREADY_EXISTS)
+        error("unexpected status: %s\n", uacpi_status_to_string(st));
+
     st = init_tables_from_rsdp(0, (uintptr_t)xsdt);
     ensure_ok_status(st);
 
