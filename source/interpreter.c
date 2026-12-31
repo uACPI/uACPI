@@ -754,10 +754,10 @@ static uacpi_u8 peek_next_op(struct call_frame *frame, uacpi_aml_op *out_op)
     struct code_block *block;
 
     block = code_block_array_last(&frame->code_blocks);
-    bytes_left = block->end - frame->code_offset;
-    if (bytes_left == 0)
+    if (frame->code_offset >= block->end)
         return 0;
 
+    bytes_left = block->end - frame->code_offset;
     cursor = call_frame_cursor(frame);
 
     op = AML_READ(cursor, length++);
@@ -2231,18 +2231,41 @@ static struct code_block *find_last_block(
     return UACPI_NULL;
 }
 
+static uacpi_u32 sanitized_package_end(
+    struct call_frame *frame, const struct package_length *pkg
+)
+{
+    struct code_block *block;
+    uacpi_u32 end = pkg->end;
+
+    block = code_block_array_last(&frame->code_blocks);
+    end = UACPI_MIN(end, block->end);
+    end = UACPI_MAX(end, frame->code_offset);
+
+    if (uacpi_unlikely(end != pkg->end)) {
+        uacpi_warn(
+            "invalid package bounds [%u..%u], assuming it ends at %u",
+            pkg->begin, pkg->end, end
+        );
+    }
+
+    return end;
+}
+
 static uacpi_status begin_block_execution(struct execution_context *ctx)
 {
     struct call_frame *cur_frame = ctx->cur_frame;
     struct op_context *op_ctx = ctx->cur_op_ctx;
     struct package_length *pkg;
     struct code_block *block;
+    uacpi_u32 end;
+
+    pkg = &item_array_at(&op_ctx->items, 0)->pkg;
+    end = sanitized_package_end(cur_frame, pkg);
 
     block = code_block_array_alloc(&cur_frame->code_blocks);
     if (uacpi_unlikely(block == UACPI_NULL))
         return UACPI_STATUS_OUT_OF_MEMORY;
-
-    pkg = &item_array_at(&op_ctx->items, 0)->pkg;
 
     // Disarm the tracked package so that we don't skip the Scope
     op_ctx->tracked_pkg_idx = 0;
@@ -2301,7 +2324,7 @@ static uacpi_status begin_block_execution(struct execution_context *ctx)
 
     // -1 because we want to re-evaluate at the start of the op next time
     block->begin = pkg->begin - 1;
-    block->end = pkg->end;
+    block->end = end;
     ctx->cur_block = block;
 
     return UACPI_STATUS_OK;
@@ -4917,7 +4940,7 @@ static uacpi_bool maybe_end_block(struct execution_context *ctx)
 
     if (!block)
         return UACPI_FALSE;
-    if (cur_frame->code_offset != block->end)
+    if (cur_frame->code_offset < block->end)
         return UACPI_FALSE;
 
     if (block->type == CODE_BLOCK_WHILE)
@@ -5953,7 +5976,7 @@ static void apply_tracked_pkg(
         return;
 
     item = item_array_at(&op_ctx->items, op_ctx->tracked_pkg_idx - 1);
-    frame->code_offset = item->pkg.end;
+    frame->code_offset = sanitized_package_end(frame, &item->pkg);
 }
 
 static uacpi_status exec_op(struct execution_context *ctx)
