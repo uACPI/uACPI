@@ -1615,8 +1615,9 @@ static uacpi_status handle_load(struct execution_context *ctx)
     uacpi_control_method *method;
     uacpi_object *src;
     struct acpi_sdt_hdr *src_table = UACPI_NULL;
-    void *table_buffer;
+    struct acpi_sdt_hdr *table_buffer;
     uacpi_size declared_size;
+    uacpi_u32 length;
     uacpi_bool unmap_src = UACPI_FALSE;
 
     /*
@@ -1710,28 +1711,31 @@ static uacpi_status handle_load(struct execution_context *ctx)
         goto error_out;
     }
 
-    if (uacpi_unlikely(src_table->length > declared_size)) {
+    length = src_table->length;
+
+    if (uacpi_unlikely(length > declared_size)) {
         uacpi_error(
             "Load: table size %u is larger than the declared size %zu",
-            src_table->length, declared_size
+            length, declared_size
         );
         ret = UACPI_STATUS_AML_BAD_ENCODING;
         goto error_out;
     }
 
-    if (uacpi_unlikely(src_table->length < sizeof(struct acpi_sdt_hdr))) {
-        uacpi_error("Load: table size %u is too small", src_table->length);
+    if (uacpi_unlikely(length < sizeof(struct acpi_sdt_hdr))) {
+        uacpi_error("Load: table size %u is too small", length);
         ret = UACPI_STATUS_INVALID_TABLE_LENGTH;
         goto error_out;
     }
 
-    table_buffer = uacpi_kernel_alloc(src_table->length);
+    table_buffer = uacpi_kernel_alloc(length);
     if (uacpi_unlikely(table_buffer == UACPI_NULL)) {
         ret = UACPI_STATUS_OUT_OF_MEMORY;
         goto error_out;
     }
 
-    uacpi_memcpy(table_buffer, src_table, src_table->length);
+    uacpi_memcpy(table_buffer, src_table, length);
+    table_buffer->length = length;
 
     if (unmap_src) {
         uacpi_kernel_unmap(src_table, declared_size);
@@ -1742,7 +1746,7 @@ static uacpi_status handle_load(struct execution_context *ctx)
         table_buffer, UACPI_TABLE_ORIGIN_FIRMWARE_VIRTUAL, &table
     );
     if (uacpi_unlikely_error(ret)) {
-        uacpi_free(table_buffer, src_table->length);
+        uacpi_free(table_buffer, length);
 
         /*
          * Treat DENIED as a soft error, that is, fail the Load but don't abort
