@@ -208,11 +208,22 @@ void uacpi_kernel_restore_interrupts(uacpi_interrupt_state state)
     int_state++;
 }
 
+// The number of spinlocks that are held by this thread
+static THREAD_LOCAL unsigned spinlock_depth;
+
+static void ensure_may_map(void)
+{
+    if (spinlock_depth != 0 || irq_depth != 0)
+        error("attempted to map something in an atomic context");
+}
+
 uacpi_status uacpi_kernel_io_map(
     uacpi_io_addr base, uacpi_size len, uacpi_handle *out_handle
 )
 {
     UACPI_UNUSED(len);
+
+    ensure_may_map();
 
     *out_handle = (uacpi_handle)((uintptr_t)base);
     return UACPI_STATUS_OK;
@@ -599,6 +610,8 @@ static void do_unmap(void *addr, uacpi_size len)
 void *uacpi_kernel_map(uacpi_phys_addr addr, uacpi_size len)
 {
     void *virt;
+
+    ensure_may_map();
 
     interface_lock();
     virt = do_map(addr, len);
@@ -1057,9 +1070,6 @@ void uacpi_kernel_free_spinlock(uacpi_handle handle)
     mutex_free(handle);
     free(handle);
 }
-
-// The number of spinlocks that are held by this thread
-static THREAD_LOCAL unsigned spinlock_depth;
 
 static void io_invoke_deferred_hooks(void);
 
