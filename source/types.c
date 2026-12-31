@@ -132,6 +132,9 @@ uacpi_bool uacpi_package_fill(
     if (uacpi_unlikely(num_elements == 0))
         return UACPI_TRUE;
 
+    if (uacpi_unlikely(num_elements > (uacpi_size)-1 / sizeof(uacpi_handle)))
+        return UACPI_FALSE;
+
     pkg->objects = uacpi_kernel_alloc_zeroed(
         num_elements * sizeof(uacpi_handle)
     );
