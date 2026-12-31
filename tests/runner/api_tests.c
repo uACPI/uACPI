@@ -3033,3 +3033,26 @@ void test_replaced_regions(void)
     check_replaced_region("\\DEV0", "\\DEV0.READ", "\\DEV0.REPL");
     check_replaced_region("\\DEV1", "\\DEV1.WRIT", "\\DEV1.REPL");
 }
+
+void test_init_oom(void)
+{
+    uacpi_status st;
+    uacpi_u32 n;
+
+    // The tables are looked up by their virtual address again
+    g_expect_virtual_addresses = true;
+    uacpi_state_reset();
+
+    for (n = 1;; n++) {
+        fail_nth_alloc(n);
+        st = uacpi_initialize(UACPI_FLAG_NO_ACPI_MODE);
+
+        if (cancel_alloc_failure())
+            break;
+        if (st != UACPI_STATUS_OUT_OF_MEMORY)
+            error("unexpected status at allocation %u", n);
+    }
+
+    ensure_ok_status(st);
+    g_expect_virtual_addresses = false;
+}

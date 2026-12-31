@@ -108,6 +108,7 @@ static const struct api_test builtin_tests[] = {
         "mmio-pm1-event-block", test_mmio_pm1_evt_blk,
         API_TEST_MMIO_PM1_EVT_BLK
     },
+    { "init-oom", test_init_oom, 0 },
     {
         "state-reset-waits-for-sci", test_state_reset_vs_sci,
         API_TEST_NO_FADT_GPE_BLOCKS
