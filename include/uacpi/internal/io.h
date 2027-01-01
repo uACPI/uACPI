@@ -8,6 +8,7 @@
 
 typedef struct uacpi_mapped_gas {
     uacpi_handle mapping;
+    uacpi_u8 mapping_size;
     uacpi_u8 access_bit_width;
     uacpi_u8 total_bit_width;
     uacpi_u8 bit_offset;
@@ -96,11 +97,17 @@ void uacpi_builtin_mmio_write64(void *ptr, uacpi_u64 data);
 #define uacpi_mmio_write64 uacpi_builtin_mmio_write64
 #endif
 
+void *uacpi_system_memory_map(uacpi_u64 address, uacpi_u64 length);
+
 uacpi_status uacpi_system_memory_read(
     void *ptr, uacpi_size offset, uacpi_u8 width, uacpi_u64 *out
 );
 uacpi_status uacpi_system_memory_write(
     void *ptr, uacpi_size offset, uacpi_u8 width, uacpi_u64 in
+);
+
+uacpi_status uacpi_system_io_map(
+    uacpi_u64 base, uacpi_u64 length, uacpi_handle *out_handle
 );
 
 uacpi_status uacpi_system_io_read(
@@ -110,11 +117,13 @@ uacpi_status uacpi_system_io_write(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 in
 );
 
+#ifndef UACPI_DISABLE_PCI
 uacpi_status uacpi_pci_read(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 *out
 );
 uacpi_status uacpi_pci_write(
     uacpi_handle handle, uacpi_size offset, uacpi_u8 width, uacpi_u64 in
 );
+#endif
 
 #endif // !UACPI_BAREBONES_MODE

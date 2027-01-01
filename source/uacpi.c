@@ -378,7 +378,9 @@ uacpi_status uacpi_initialize(uacpi_u64 flags)
     if (uacpi_unlikely_error(ret))
         goto out_fatal_error;
 
-    uacpi_install_default_address_space_handlers();
+    ret = uacpi_install_default_address_space_handlers();
+    if (uacpi_unlikely_error(ret))
+        goto out_fatal_error;
 
     if (!uacpi_check_flag(UACPI_FLAG_NO_ACPI_MODE))
         enter_acpi_mode_initial();
@@ -399,10 +401,13 @@ static void trace_table_load_failure(
     struct acpi_sdt_hdr *tbl, uacpi_log_level lvl, uacpi_status ret
 )
 {
+    struct acpi_sdt_hdr printable_hdr;
+
+    uacpi_make_printable_table_header(tbl, &printable_hdr);
     uacpi_log_lvl(
         lvl,
         "failed to load "UACPI_PRI_TBL_HDR": %s",
-        UACPI_FMT_TBL_HDR(tbl), uacpi_status_to_string(ret)
+        UACPI_FMT_TBL_HDR(&printable_hdr), uacpi_status_to_string(ret)
     );
 }
 
@@ -417,7 +422,9 @@ static uacpi_bool match_ssdt_or_psdt(struct uacpi_installed_table *tbl)
 
 static uacpi_u64 elapsed_ms(uacpi_u64 begin_ns, uacpi_u64 end_ns)
 {
-    return (end_ns - begin_ns) / (1000ull * 1000ull);
+    uacpi_u64 remainder;
+
+    return UACPI_ARCH_DIV64(end_ns - begin_ns, 1000ull * 1000ull, &remainder);
 }
 
 static uacpi_bool warn_on_bad_timesource(uacpi_u64 begin_ts, uacpi_u64 end_ts)
@@ -508,8 +515,11 @@ uacpi_status uacpi_namespace_load(void)
     } else {
         uacpi_u64 ops = g_uacpi_rt_ctx.opcodes_executed;
         uacpi_u64 ops_per_sec = ops * UACPI_NANOSECONDS_PER_SEC;
+        uacpi_u64 remainder;
 
-        ops_per_sec /= end_ts - begin_ts;
+        ops_per_sec = UACPI_ARCH_DIV64(
+            ops_per_sec, end_ts - begin_ts, &remainder
+        );
 
         uacpi_info(
             "successfully loaded %u AML blob%s, %"UACPI_PRIu64" ops in "

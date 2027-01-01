@@ -39,8 +39,9 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
             CNFF++
         }
 
-        // Neither of these is a valid GPE method
+        // None of these are valid GPE methods
         Method (_LXY) { }
+        Method (_L2G) { }
         Method (_Q00) { }
     }
 }

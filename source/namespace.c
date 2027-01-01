@@ -137,9 +137,212 @@ static void namespace_node_detach_object(uacpi_namespace_node *node)
     }
 }
 
+// Hashing smaller scopes takes more memory and hardly saves any time
+#define CHILD_HASH_MIN_CHILDREN 32
+
+struct uacpi_namespace_child_hash {
+    uacpi_namespace_node **slots;
+    uacpi_size capacity;
+    uacpi_size num_children;
+    uacpi_namespace_node *last_child;
+    uacpi_u8 shift;
+};
+
+static uacpi_size child_hash_home(
+    const struct uacpi_namespace_child_hash *table, uacpi_object_name name
+)
+{
+    uacpi_u32 hash;
+
+    // https://en.wikipedia.org/wiki/Hash_function#Fibonacci_hashing
+    hash = name.id * 0x9E3779B9u;
+    return hash >> table->shift;
+}
+
+static uacpi_size child_hash_next(
+    const struct uacpi_namespace_child_hash *table, uacpi_size slot
+)
+{
+    return (slot + 1) & (table->capacity - 1);
+}
+
+static uacpi_namespace_node *child_hash_find(
+    const struct uacpi_namespace_child_hash *table, uacpi_object_name name
+)
+{
+    uacpi_namespace_node *node;
+    uacpi_size slot;
+
+    slot = child_hash_home(table, name);
+
+    for (;;) {
+        node = table->slots[slot];
+        if (node == UACPI_NULL || node->name.id == name.id)
+            return node;
+
+        slot = child_hash_next(table, slot);
+    }
+}
+
+static void child_hash_insert(
+    struct uacpi_namespace_child_hash *table, uacpi_namespace_node *node
+)
+{
+    uacpi_size slot;
+
+    slot = child_hash_home(table, node->name);
+    while (table->slots[slot] != UACPI_NULL)
+        slot = child_hash_next(table, slot);
+
+    table->slots[slot] = node;
+}
+
+static void child_hash_remove(
+    struct uacpi_namespace_child_hash *table, uacpi_namespace_node *node
+)
+{
+    uacpi_size hole, slot, home, mask;
+
+    mask = table->capacity - 1;
+
+    hole = child_hash_home(table, node->name);
+    while (table->slots[hole] != node)
+        hole = child_hash_next(table, hole);
+
+    slot = hole;
+
+    for (;;) {
+        slot = child_hash_next(table, slot);
+        if (table->slots[slot] == UACPI_NULL)
+            break;
+
+        home = child_hash_home(table, table->slots[slot]->name);
+        if (((slot - home) & mask) < ((slot - hole) & mask))
+            continue;
+
+        table->slots[hole] = table->slots[slot];
+        hole = slot;
+    }
+
+    table->slots[hole] = UACPI_NULL;
+}
+
+static uacpi_bool child_hash_is_full(
+    uacpi_size capacity, uacpi_size num_children
+)
+{
+    return num_children * 4 > capacity * 3;
+}
+
+static uacpi_bool child_hash_rebuild(
+    uacpi_namespace_node *parent, struct uacpi_namespace_child_hash *table,
+    uacpi_size capacity
+)
+{
+    uacpi_namespace_node **slots, *node;
+
+    slots = uacpi_kernel_alloc_zeroed(capacity * sizeof(*slots));
+    if (uacpi_unlikely(slots == UACPI_NULL))
+        return UACPI_FALSE;
+
+    if (table->slots != UACPI_NULL)
+        uacpi_free(table->slots, table->capacity * sizeof(*table->slots));
+
+    table->slots = slots;
+    table->capacity = capacity;
+    table->shift = 33 - uacpi_bit_scan_backward(capacity);
+
+    for (node = parent->child; node != UACPI_NULL; node = node->next)
+        child_hash_insert(table, node);
+
+    return UACPI_TRUE;
+}
+
+static void child_hash_free(uacpi_namespace_node *parent)
+{
+    struct uacpi_namespace_child_hash *table = parent->child_hash;
+
+    if (table == UACPI_NULL)
+        return;
+
+    uacpi_free(table->slots, table->capacity * sizeof(*table->slots));
+    uacpi_free(table, sizeof(*table));
+    parent->child_hash = UACPI_NULL;
+}
+
+static void create_child_hash(
+    uacpi_namespace_node *parent, uacpi_namespace_node *last_child,
+    uacpi_size num_children
+)
+{
+    struct uacpi_namespace_child_hash *table;
+    uacpi_size capacity = CHILD_HASH_MIN_CHILDREN * 2;
+    uacpi_bool built;
+
+    while (child_hash_is_full(capacity, num_children))
+        capacity *= 2;
+
+    table = uacpi_kernel_alloc_zeroed(sizeof(*table));
+    if (uacpi_unlikely(table == UACPI_NULL))
+        return;
+
+    table->num_children = num_children;
+    table->last_child = last_child;
+
+    built = child_hash_rebuild(parent, table, capacity);
+    if (uacpi_unlikely(!built)) {
+        uacpi_free(table, sizeof(*table));
+        return;
+    }
+
+    parent->child_hash = table;
+}
+
+static void unhash_child(
+    uacpi_namespace_node *parent, uacpi_namespace_node *node,
+    uacpi_namespace_node *prev
+)
+{
+    struct uacpi_namespace_child_hash *table = parent->child_hash;
+
+    if (table == UACPI_NULL)
+        return;
+
+    child_hash_remove(table, node);
+    table->num_children--;
+
+    if (table->num_children == 0) {
+        child_hash_free(parent);
+        return;
+    }
+
+    if (table->last_child == node)
+        table->last_child = prev;
+}
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+static void free_user_data(uacpi_namespace_node *node)
+{
+    struct uacpi_namespace_node_user_data *data, *next;
+
+    for (data = node->user_data; data != UACPI_NULL; data = next) {
+        next = data->next;
+        uacpi_free(data, sizeof(*data));
+    }
+
+    node->user_data = UACPI_NULL;
+}
+#endif
+
 static void free_namespace_node(uacpi_handle handle)
 {
     uacpi_namespace_node *node = handle;
+
+    child_hash_free(node);
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+    free_user_data(node);
+#endif
 
     if (uacpi_likely(!uacpi_namespace_node_is_predefined(node))) {
         uacpi_free(node, sizeof(*node));
@@ -206,6 +409,7 @@ void uacpi_deinitialize_namespace(void)
 {
     uacpi_status ret;
     uacpi_namespace_node *current, *next = UACPI_NULL;
+    enum uacpi_predefined_namespace ns;
     uacpi_u32 depth = 1;
 
     current = uacpi_namespace_root();
@@ -246,8 +450,10 @@ void uacpi_deinitialize_namespace(void)
         // This node has no children, move on to its peer
     }
 
-    namespace_node_detach_object(uacpi_namespace_root());
-    free_namespace_node(uacpi_namespace_root());
+    for (ns = 0; ns <= UACPI_PREDEFINED_NAMESPACE_MAX; ns++) {
+        namespace_node_detach_object(&predefined_namespaces[ns]);
+        free_namespace_node(&predefined_namespaces[ns]);
+    }
 
     if (ret == UACPI_STATUS_OK)
         uacpi_namespace_write_unlock();
@@ -291,9 +497,91 @@ uacpi_namespace_node *uacpi_namespace_node_alloc(uacpi_object_name name)
     return ret;
 }
 
+static uacpi_bool node_keeps_parent(uacpi_namespace_node *node)
+{
+    if (node->flags & UACPI_NAMESPACE_NODE_FLAG_PENDING)
+        return UACPI_TRUE;
+    if (!uacpi_namespace_node_is_dangling(node))
+        return UACPI_FALSE;
+
+    return !uacpi_namespace_node_is_predefined(node->parent);
+}
+
 void uacpi_namespace_node_unref(uacpi_namespace_node *node)
 {
-    uacpi_shareable_unref_and_delete_if_last(node, free_namespace_node);
+    uacpi_namespace_node *parent;
+
+    while (node != UACPI_NULL && uacpi_shareable_unref(node) == 1) {
+        parent = UACPI_NULL;
+        if (node_keeps_parent(node))
+            parent = node->parent;
+
+        free_namespace_node(node);
+        node = parent;
+    }
+}
+
+static uacpi_status install_unhashed(
+    uacpi_namespace_node *parent, uacpi_namespace_node *node
+)
+{
+    uacpi_namespace_node *prev;
+    uacpi_size num_children = 1;
+
+    if (parent->child == UACPI_NULL) {
+        parent->child = node;
+        node->parent = parent;
+        return UACPI_STATUS_OK;
+    }
+
+    prev = parent->child;
+
+    for (;;) {
+        if (uacpi_unlikely(prev->name.id == node->name.id))
+            return UACPI_STATUS_AML_OBJECT_ALREADY_EXISTS;
+
+        num_children++;
+        if (prev->next == UACPI_NULL)
+            break;
+
+        prev = prev->next;
+    }
+
+    prev->next = node;
+    node->parent = parent;
+
+    if (num_children >= CHILD_HASH_MIN_CHILDREN)
+        create_child_hash(parent, node, num_children);
+
+    return UACPI_STATUS_OK;
+}
+
+static uacpi_status install_hashed(
+    uacpi_namespace_node *parent, uacpi_namespace_node *node
+)
+{
+    struct uacpi_namespace_child_hash *table = parent->child_hash;
+    uacpi_bool grown;
+
+    if (uacpi_unlikely(child_hash_find(table, node->name) != UACPI_NULL))
+        return UACPI_STATUS_AML_OBJECT_ALREADY_EXISTS;
+
+    if (child_hash_is_full(table->capacity, table->num_children + 1)) {
+        grown = child_hash_rebuild(parent, table, table->capacity * 2);
+        if (uacpi_unlikely(!grown)) {
+            // Out of memory, keep using the list then
+            child_hash_free(parent);
+            return install_unhashed(parent, node);
+        }
+    }
+
+    table->last_child->next = node;
+    table->last_child = node;
+    table->num_children++;
+    child_hash_insert(table, node);
+
+    node->parent = parent;
+    return UACPI_STATUS_OK;
 }
 
 uacpi_status uacpi_namespace_node_install(
@@ -301,6 +589,8 @@ uacpi_status uacpi_namespace_node_install(
     uacpi_namespace_node *node
 )
 {
+    uacpi_status ret;
+
     if (parent == UACPI_NULL)
         parent = uacpi_namespace_root();
 
@@ -310,26 +600,26 @@ uacpi_status uacpi_namespace_node_install(
         return UACPI_STATUS_NAMESPACE_NODE_DANGLING;
     }
 
-    if (parent->child == UACPI_NULL) {
-        parent->child = node;
-    } else {
-        uacpi_namespace_node *prev = parent->child;
-
-        for (;;) {
-            if (uacpi_unlikely(prev->name.id == node->name.id))
-                return UACPI_STATUS_AML_OBJECT_ALREADY_EXISTS;
-
-            if (prev->next == UACPI_NULL)
-                break;
-
-            prev = prev->next;
-        }
-
-        prev->next = node;
+    if (uacpi_unlikely(uacpi_namespace_node_is_dangling(parent))) {
+        uacpi_warn(
+            "unable to install node %.4s, its parent %.4s is gone",
+            node->name.text, parent->name.text
+        );
+        return UACPI_STATUS_NAMESPACE_NODE_DANGLING;
     }
 
-    node->parent = parent;
-    return UACPI_STATUS_OK;
+    if (parent->child_hash != UACPI_NULL)
+        ret = install_hashed(parent, node);
+    else
+        ret = install_unhashed(parent, node);
+
+    if (uacpi_likely_success(ret) &&
+        (node->flags & UACPI_NAMESPACE_NODE_FLAG_PENDING)) {
+        node->flags &= ~UACPI_NAMESPACE_NODE_FLAG_PENDING;
+        uacpi_namespace_node_unref(parent);
+    }
+
+    return ret;
 }
 
 uacpi_bool uacpi_namespace_node_is_alias(uacpi_namespace_node *node)
@@ -429,6 +719,7 @@ uacpi_status uacpi_namespace_node_uninstall(uacpi_namespace_node *node)
 
     if (prev == node) {
         node->parent->child = node->next;
+        unhash_child(node->parent, node, UACPI_NULL);
     } else {
         while (uacpi_likely(prev != UACPI_NULL) && prev->next != node)
             prev = prev->next;
@@ -442,9 +733,13 @@ uacpi_status uacpi_namespace_node_uninstall(uacpi_namespace_node *node)
         }
 
         prev->next = node->next;
+        unhash_child(node->parent, node, prev);
     }
 
     node->flags |= UACPI_NAMESPACE_NODE_FLAG_DANGLING;
+    if (node_keeps_parent(node))
+        uacpi_shareable_ref(node->parent);
+
     uacpi_namespace_node_unref(node);
 
     return UACPI_STATUS_OK;
@@ -459,6 +754,9 @@ uacpi_namespace_node *uacpi_namespace_node_find_sub_node(
 
     if (parent == UACPI_NULL)
         parent = uacpi_namespace_root();
+
+    if (parent->child_hash != UACPI_NULL)
+        return child_hash_find(parent->child_hash, name);
 
     node = parent->child;
 
@@ -503,16 +801,17 @@ uacpi_status uacpi_namespace_node_resolve(
     uacpi_namespace_node **out_node
 )
 {
-    uacpi_namespace_node *cur_node = parent;
+    uacpi_namespace_node *cur_node;
     uacpi_status ret = UACPI_STATUS_OK;
     const uacpi_char *cursor = path;
     uacpi_size bytes_left;
     uacpi_char prev_char = 0;
     uacpi_bool single_nameseg = UACPI_TRUE;
 
-    if (cur_node == UACPI_NULL)
-        cur_node = uacpi_namespace_root();
+    if (parent == UACPI_NULL)
+        parent = uacpi_namespace_root();
 
+    cur_node = parent;
     bytes_left = uacpi_strlen(path);
 
     if (should_lock == UACPI_SHOULD_LOCK_YES) {
@@ -709,51 +1008,6 @@ uacpi_status uacpi_namespace_node_acquire_object(
     return uacpi_namespace_node_acquire_object_typed(
         node, UACPI_OBJECT_ANY_BIT, out_obj
     );
-}
-
-enum action {
-    ACTION_REACQUIRE,
-    ACTION_PUT,
-};
-
-static uacpi_status object_mutate_refcount(
-    uacpi_object *obj, void (*cb)(uacpi_object*)
-)
-{
-   uacpi_status ret = UACPI_STATUS_OK;
-
-    if (uacpi_likely(!uacpi_object_is(obj, UACPI_OBJECT_REFERENCE))) {
-        cb(obj);
-        return ret;
-    }
-
-    /*
-     * Reference objects must be (un)referenced under at least a read lock, as
-     * this requires walking down the entire reference chain and dropping each
-     * object ref-count by 1. This might race with the interpreter and
-     * object_replace_child in case an object in the chain is CopyObject'ed
-     * into.
-     */
-    ret = uacpi_namespace_read_lock();
-    if (uacpi_unlikely_error(ret))
-        return ret;
-
-    cb(obj);
-
-    uacpi_namespace_read_unlock();
-    return ret;
-}
-
-uacpi_status uacpi_namespace_node_reacquire_object(
-    uacpi_object *obj
-)
-{
-    return object_mutate_refcount(obj, uacpi_object_ref);
-}
-
-uacpi_status uacpi_namespace_node_release_object(uacpi_object *obj)
-{
-    return object_mutate_refcount(obj, uacpi_object_unref);
 }
 
 uacpi_object_name uacpi_namespace_node_name(const uacpi_namespace_node *node)
@@ -1094,5 +1348,125 @@ void uacpi_free_absolute_path(const uacpi_char *path)
 {
     uacpi_free_dynamic_string(path);
 }
+
+#ifdef UACPI_NAMESPACE_NODE_USER_DATA
+static struct uacpi_namespace_node_user_data *find_user_data(
+    const uacpi_namespace_node *node, const void *key
+)
+{
+    struct uacpi_namespace_node_user_data *data;
+
+    for (data = node->user_data; data != UACPI_NULL; data = data->next) {
+        if (data->key == key)
+            return data;
+    }
+
+    return UACPI_NULL;
+}
+
+uacpi_status uacpi_namespace_node_attach_user_data(
+    uacpi_namespace_node *node, const void *key, void *value
+)
+{
+    uacpi_status ret;
+    struct uacpi_namespace_node_user_data *data;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(node == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    if (uacpi_unlikely(uacpi_namespace_node_is_temporary(node)))
+        return UACPI_STATUS_DENIED;
+
+    data = uacpi_kernel_alloc(sizeof(*data));
+    if (uacpi_unlikely(data == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    data->key = key;
+    data->value = value;
+
+    ret = uacpi_namespace_write_lock();
+    if (uacpi_unlikely_error(ret))
+        goto out_free;
+
+    if (find_user_data(node, key) != UACPI_NULL) {
+        ret = UACPI_STATUS_ALREADY_EXISTS;
+        goto out_unlock_free;
+    }
+
+    data->next = node->user_data;
+    node->user_data = data;
+
+    uacpi_namespace_write_unlock();
+    return UACPI_STATUS_OK;
+
+out_unlock_free:
+    uacpi_namespace_write_unlock();
+out_free:
+    uacpi_free(data, sizeof(*data));
+    return ret;
+}
+
+uacpi_status uacpi_namespace_node_get_user_data(
+    const uacpi_namespace_node *node, const void *key, void **out_value
+)
+{
+    uacpi_status ret;
+    struct uacpi_namespace_node_user_data *data;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(node == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    if (uacpi_unlikely(out_value == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    ret = uacpi_namespace_read_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    data = find_user_data(node, key);
+    if (data == UACPI_NULL)
+        ret = UACPI_STATUS_NOT_FOUND;
+    else
+        *out_value = data->value;
+
+    uacpi_namespace_read_unlock();
+    return ret;
+}
+
+uacpi_status uacpi_namespace_node_detach_user_data(
+    uacpi_namespace_node *node, const void *key
+)
+{
+    uacpi_status ret;
+    struct uacpi_namespace_node_user_data **link, *data;
+
+    UACPI_ENSURE_INIT_LEVEL_AT_LEAST(UACPI_INIT_LEVEL_SUBSYSTEM_INITIALIZED);
+
+    if (uacpi_unlikely(node == UACPI_NULL))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    ret = uacpi_namespace_write_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    link = &node->user_data;
+    while (*link != UACPI_NULL && (*link)->key != key)
+        link = &(*link)->next;
+
+    data = *link;
+    if (data != UACPI_NULL)
+        *link = data->next;
+
+    uacpi_namespace_write_unlock();
+
+    if (data == UACPI_NULL)
+        return UACPI_STATUS_NOT_FOUND;
+
+    uacpi_free(data, sizeof(*data));
+    return UACPI_STATUS_OK;
+}
+#endif
 
 #endif // !UACPI_BAREBONES_MODE

@@ -171,6 +171,14 @@ static uacpi_bool is_char(uacpi_char c, enum char_type type)
     return (ascii_map[(uacpi_u8)c] & type) == type;
 }
 
+uacpi_bool uacpi_is_printable_char(uacpi_char c)
+{
+    if (is_char(c, CHAR_TYPE_CONTROL))
+        return UACPI_FALSE;
+
+    return ascii_map[(uacpi_u8)c] != 0;
+}
+
 static uacpi_char to_lower(uacpi_char c)
 {
     if (is_char(c, CHAR_TYPE_UPPER))
@@ -237,7 +245,7 @@ uacpi_status uacpi_string_to_integer(
 {
     uacpi_status ret = UACPI_STATUS_INVALID_ARGUMENT;
     uacpi_bool negative = UACPI_FALSE;
-    uacpi_u64 next, value = 0;
+    uacpi_u64 next, remainder, value = 0;
     uacpi_char c = '\0';
 
     while (consume_if(&str, &max_chars, CHAR_TYPE_SPACE));
@@ -275,7 +283,7 @@ uacpi_status uacpi_string_to_integer(
         }
 
         next = (value * base) + next;
-        if ((next / base) != value) {
+        if (UACPI_ARCH_DIV64(next, base, &remainder) != value) {
             value = 0xFFFFFFFFFFFFFFFF;
             goto out;
         }
@@ -283,12 +291,14 @@ uacpi_status uacpi_string_to_integer(
         value = next;
     }
 
+    ret = UACPI_STATUS_OK;
+
 out:
     if (negative)
         value = 0 - value;
 
     *out_value = value;
-    if (max_chars == 0 || c == '\0')
+    if (c == '\0')
         ret = UACPI_STATUS_OK;
 
     return ret;
@@ -493,7 +503,8 @@ uacpi_status uacpi_eval_cid(
                     "%.4s._CID: empty EISA ID string (sub-object %zu)",
                     name.text, i
                 );
-                return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+                ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+                goto out;
             }
 
             size += buf_size;
@@ -504,7 +515,8 @@ uacpi_status uacpi_eval_cid(
                     "%.4s._CID: buffer size overflow (+ %zu)",
                     name.text, buf_size
                 );
-                return UACPI_STATUS_AML_BAD_ENCODING;
+                ret = UACPI_STATUS_AML_BAD_ENCODING;
+                goto out;
             }
 
             break;
@@ -521,14 +533,17 @@ uacpi_status uacpi_eval_cid(
                 name.text, i,
                 uacpi_object_type_to_string(object->type)
             );
-            return UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+            ret = UACPI_STATUS_AML_INCOMPATIBLE_OBJECT_TYPE;
+            goto out;
         }
         }
     }
 
     list = uacpi_kernel_alloc(size);
-    if (uacpi_unlikely(list == UACPI_NULL))
-        return UACPI_STATUS_OUT_OF_MEMORY;
+    if (uacpi_unlikely(list == UACPI_NULL)) {
+        ret = UACPI_STATUS_OUT_OF_MEMORY;
+        goto out;
+    }
     list->num_ids = num_ids;
     list->size = size - sizeof(uacpi_pnp_id_list);
 
@@ -561,8 +576,10 @@ uacpi_status uacpi_eval_cid(
         id_buffer += id->size;
     }
 
-    uacpi_object_unref(cid_ret);
     *out_list = list;
+
+out:
+    uacpi_object_unref(cid_ret);
     return ret;
 }
 
@@ -798,7 +815,7 @@ uacpi_status uacpi_get_namespace_node_info(
     uacpi_namespace_node *node, uacpi_namespace_node_info **out_info
 )
 {
-    uacpi_status ret = UACPI_STATUS_OK;
+    uacpi_status ret;
     uacpi_u32 size = sizeof(uacpi_namespace_node_info);
     uacpi_object *obj;
     uacpi_namespace_node_info *info;
@@ -809,9 +826,9 @@ uacpi_status uacpi_get_namespace_node_info(
     uacpi_u8 flags = 0;
     uacpi_u8 sxd[4], sxw[5];
 
-    obj = uacpi_namespace_node_get_object(node);
-    if (uacpi_unlikely(obj == UACPI_NULL))
-        return UACPI_STATUS_INVALID_ARGUMENT;
+    ret = uacpi_namespace_node_acquire_object(node, &obj);
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
     if (obj->type == UACPI_OBJECT_DEVICE ||
         obj->type == UACPI_OBJECT_PROCESSOR) {
@@ -887,6 +904,7 @@ out:
         *out_info = info;
     }
 
+    uacpi_object_unref(obj);
     uacpi_free_id_string(hid);
     uacpi_free_id_string(uid);
     uacpi_free_id_string(cls);
@@ -902,37 +920,49 @@ void uacpi_free_namespace_node_info(uacpi_namespace_node_info *info)
     uacpi_free(info, info->size);
 }
 
-uacpi_bool uacpi_device_matches_pnp_id(
-    uacpi_namespace_node *node, const uacpi_char *const *ids
+uacpi_status uacpi_match_pnp_id(
+    uacpi_namespace_node *node, const uacpi_char *const *ids,
+    uacpi_bool *out_matches
 )
 {
-    uacpi_status st;
-    uacpi_bool ret = UACPI_FALSE;
+    uacpi_status ret;
     uacpi_id_string *id = UACPI_NULL;
     uacpi_pnp_id_list *id_list = UACPI_NULL;
+    uacpi_size i;
 
-    st = uacpi_eval_hid(node, &id);
-    if (st == UACPI_STATUS_OK && matches_any(id, ids)) {
-        ret = UACPI_TRUE;
+    *out_matches = UACPI_FALSE;
+
+    ret = uacpi_eval_hid(node, &id);
+    if (ret == UACPI_STATUS_OK)
+        *out_matches = matches_any(id, ids);
+    if (*out_matches || ret == UACPI_STATUS_OUT_OF_MEMORY)
         goto out;
-    }
 
-    st = uacpi_eval_cid(node, &id_list);
-    if (st == UACPI_STATUS_OK) {
-        uacpi_size i;
+    ret = uacpi_eval_cid(node, &id_list);
+    if (ret != UACPI_STATUS_OK)
+        goto out;
 
-        for (i = 0; i < id_list->num_ids; ++i) {
-            if (matches_any(&id_list->ids[i], ids)) {
-                ret = UACPI_TRUE;
-                goto out;
-            }
-        }
-    }
+    for (i = 0; i < id_list->num_ids && !*out_matches; ++i)
+        *out_matches = matches_any(&id_list->ids[i], ids);
 
 out:
     uacpi_free_id_string(id);
     uacpi_free_pnp_id_list(id_list);
-    return ret;
+
+    if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        return ret;
+
+    return UACPI_STATUS_OK;
+}
+
+uacpi_bool uacpi_device_matches_pnp_id(
+    uacpi_namespace_node *node, const uacpi_char *const *ids
+)
+{
+    uacpi_bool matches;
+
+    uacpi_match_pnp_id(node, ids, &matches);
+    return matches;
 }
 
 struct device_find_ctx {

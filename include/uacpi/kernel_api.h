@@ -13,29 +13,70 @@ uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out_rsdp_address);
 #define UACPI_MAP_FAILED ((void*)-1)
 
 /**
- * Map a physical memory range starting at 'addr' with length 'len', and return
- * a virtual address that can be used to access it. UACPI_MAP_FAILED is returned
- * in case the operation wasn't successful.
+ * Map a physical memory range starting at 'addr' with a length of 'len' bytes,
+ * and return a virtual address that can be used to access it. UACPI_MAP_FAILED
+ * is returned in case the operation wasn't successful.
  *
- * NOTE: 'addr' may be misaligned, in this case the host is expected to round it
- *       down to the nearest page-aligned boundary and map that, while making
- *       sure that at least 'len' bytes are still mapped starting at 'addr'. The
- *       return value preserves the misaligned offset.
+ * Q & A section about this API:
  *
- *       Example for uacpi_kernel_map(0x1ABC, 0xF00):
- *           1. Round down the 'addr' we got to the nearest page boundary.
- *              Considering a PAGE_SIZE of 4096 (or 0x1000), 0x1ABC rounded down
- *              is 0x1000, offset within the page is 0x1ABC - 0x1000 => 0xABC
- *           2. Requested 'len' is 0xF00 bytes, but we just rounded the address
- *              down by 0xABC bytes, so add those on top. 0xF00 + 0xABC => 0x19BC
- *           3. Round up the final 'len' to the nearest PAGE_SIZE boundary, in
- *              this case 0x19BC is 0x2000 bytes (2 pages if PAGE_SIZE is 4096)
- *           4. Call the VMM to map the aligned address 0x1000 (from step 1)
- *              with length 0x2000 (from step 3). Let's assume the returned
- *              virtual address for the mapping is 0xF000.
- *           5. Add the original offset within page 0xABC (from step 1) to the
- *              resulting virtual address 0xF000 + 0xABC => 0xFABC. Return it
- *              to uACPI.
+ * Q: What cacheability do I use for the mapping?
+ * A: There isn't a single answer, it has to be decided for each page by
+ *    looking up the range it belongs to in the memory map:
+ *    - UEFI: the attributes of each memory map entry list the cacheability
+ *      types that the range supports. You can pick "the most cacheable" one
+ *      that is supported. WB if it's specified, UC otherwise.
+ *    - BIOS: usable RAM, ACPI reclaim and ACPI NVS memory can be mapped as WB,
+ *      everything else should be mapped UC.
+ *    - A page that isn't in the memory map at all can be assumed to be MMIO,
+ *      therefore mapped UC.
+ *
+ * Q: Why can't uACPI just tell me directly?
+ * A: Because it doesn't know. Here's a list of things uACPI may map during
+ *    runtime:
+ *    - Tables (likely in RAM, but uACPI doesn't know for sure nor is it
+ *      specified anywhere).
+ *    - AML OperationRegions: these only provide an address and a size, they
+ *      may live in normal RAM, like the ACPI NVS, but also MMIO just as
+ *      likely.
+ *    - GAS registers: most likely MMIO, but there is no such guarantee and
+ *      it's not explicitly specified.
+ *
+ * Q: Can uACPI map the same/overlapping address twice? What do I do if that
+ *    happens?
+ * A: Yes, this is valid and happens often. Treat every request as independent
+ *    of all others. Requests for the same address may get the same virtual
+ *    address back, but then that mapping must stay alive until uACPI has
+ *    unmapped it as many times as it was mapped. An implementation can handle
+ *    this by reference counting, or avoid it by returning a new virtual
+ *    address for every request.
+ *
+ * Q: Is uacpi_kernel_unmap called with the same address and length?
+ * A: Yes, with exactly the virtual address returned by uacpi_kernel_map, and
+ *    the length that was passed to it.
+ *
+ * Q: Are the address & length passed into this function properly aligned?
+ * A: Usually not. When they aren't, the implementation is expected to round
+ *    the address down to the nearest page-aligned boundary and map that, while
+ *    making sure that at least 'len' bytes are still mapped starting at
+ *    'addr'. The return value preserves the misaligned offset.
+ *
+ *    Below is a step-by-step example of how to handle a possible
+ *    uacpi_kernel_map request.
+ *
+ *    Let's assume a request of uacpi_kernel_map(0x1ABC, 0xF00):
+ *       1. Round down the 'addr' we got to the nearest page boundary.
+ *          Considering a PAGE_SIZE of 4096 (or 0x1000), 0x1ABC rounded down
+ *          is 0x1000, offset within the page is 0x1ABC - 0x1000 => 0xABC
+ *       2. Requested 'len' is 0xF00 bytes, but we just rounded the address
+ *          down by 0xABC bytes, so add those on top. 0xF00 + 0xABC => 0x19BC
+ *       3. Round up the final 'len' to the nearest PAGE_SIZE boundary, in
+ *          this case 0x19BC is 0x2000 bytes (2 pages if PAGE_SIZE is 4096)
+ *       4. Call the VMM to map the aligned address 0x1000 (from step 1)
+ *          with length 0x2000 (from step 3). Let's assume the returned
+ *          virtual address for the mapping is 0xF000.
+ *       5. Add the original offset within page 0xABC (from step 1) to the
+ *          resulting virtual address 0xF000 + 0xABC => 0xFABC. Return it
+ *          to uACPI.
  */
 void *uacpi_kernel_map(uacpi_phys_addr addr, uacpi_size len);
 
@@ -82,6 +123,7 @@ uacpi_status uacpi_kernel_initialize(uacpi_init_level current_init_lvl);
 void uacpi_kernel_deinitialize(void);
 #endif
 
+#ifndef UACPI_DISABLE_PCI
 /**
  * Open a PCI device at 'address' for reading & writing.
  *
@@ -122,6 +164,7 @@ uacpi_status uacpi_kernel_pci_write16(
 uacpi_status uacpi_kernel_pci_write32(
     uacpi_handle device, uacpi_size offset, uacpi_u32 value
 );
+#endif
 
 /**
  * Map a SystemIO address at [base, base + len) and return a kernel-implemented

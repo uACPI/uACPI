@@ -96,6 +96,13 @@ UACPI_BUILD_BUG_ON_WITH_MSG(
 // #define UACPI_NATIVE_ALLOC_ZEROED
 
 /*
+ * Lets the host attach its own data to namespace nodes via
+ * uacpi_namespace_node_attach_user_data() and friends, at the cost of
+ * an extra pointer in every namespace node.
+ */
+// #define UACPI_NAMESPACE_NODE_USER_DATA
+
+/*
  * =========================
  * Platform-specific options
  * =========================
@@ -111,9 +118,8 @@ UACPI_BUILD_BUG_ON_WITH_MSG(
 // #define UACPI_USE_BUILTIN_STRING
 
 /*
- * Turns uacpi_phys_addr and uacpi_io_addr into a 32-bit type, and adds extra
- * code for address truncation. Needed for e.g. i686 platforms without PAE
- * support.
+ * Turns uacpi_phys_addr and uacpi_io_addr into a 32-bit type. Needed for e.g.
+ * i686 platforms without PAE support.
  */
 // #define UACPI_PHYS_ADDR_IS_32BITS
 
@@ -123,6 +129,17 @@ UACPI_BUILD_BUG_ON_WITH_MSG(
  * lock, and other full-hardware features.
  */
 // #define UACPI_REDUCED_HARDWARE
+
+/*
+ * Strips all PCI support at compile-time, including the PCI_Config
+ * default address space handler, so that the host doesn't have to
+ * implement the uacpi_kernel_pci_* API. AML that accesses a PCI_Config
+ * operation region then fails like it would for any other address
+ * space without a handler, and uacpi_reboot() fails with
+ * UACPI_STATUS_COMPILED_OUT if the reset register is in the PCI
+ * configuration space.
+ */
+// #define UACPI_DISABLE_PCI
 
 /*
  * Switches uACPI into tables-subsystem-only mode and strips all other code.

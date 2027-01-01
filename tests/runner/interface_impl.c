@@ -208,11 +208,22 @@ void uacpi_kernel_restore_interrupts(uacpi_interrupt_state state)
     int_state++;
 }
 
+// The number of spinlocks that are held by this thread
+static THREAD_LOCAL unsigned spinlock_depth;
+
+static void ensure_may_map(void)
+{
+    if (spinlock_depth != 0 || irq_depth != 0)
+        error("attempted to map something in an atomic context");
+}
+
 uacpi_status uacpi_kernel_io_map(
     uacpi_io_addr base, uacpi_size len, uacpi_handle *out_handle
 )
 {
     UACPI_UNUSED(len);
+
+    ensure_may_map();
 
     *out_handle = (uacpi_handle)((uintptr_t)base);
     return UACPI_STATUS_OK;
@@ -534,7 +545,7 @@ static void *do_map(uacpi_phys_addr addr, uacpi_size len)
 
             printf(
                 "WARN: remapping physical 0x%016" PRIX64 " with size %zu\n",
-                addr, len
+                (uint64_t)addr, len
             );
         }
 
@@ -578,11 +589,10 @@ static void do_unmap(void *addr, uacpi_size len)
     );
     mapping = HASH_TABLE_FIND(&phys_location->mappings, len, mapping_t, node);
     if (!mapping) {
-        printf(
-            "WARN: cannot identify mapping virt=%p phys=0x%016" PRIX64 " with "
-            "size %zu\n", addr, phys_location->node.key, len
+        error(
+            "unmap of virt=%p phys=0x%016" PRIX64 " with size %zu doesn't "
+            "match how it was mapped", addr, phys_location->node.key, len
         );
-        return;
     }
 
     HASH_TABLE_REMOVE(&phys_location->mappings, mapping, mapping_t, node);
@@ -600,6 +610,8 @@ static void do_unmap(void *addr, uacpi_size len)
 void *uacpi_kernel_map(uacpi_phys_addr addr, uacpi_size len)
 {
     void *virt;
+
+    ensure_may_map();
 
     interface_lock();
     virt = do_map(addr, len);
@@ -643,19 +655,40 @@ void interface_cleanup(void)
 #endif
 }
 
-static uacpi_u32 alloc_fail_next;
+static uacpi_u32 alloc_fail_countdown;
+
+void fail_nth_alloc(uacpi_u32 n)
+{
+    uacpi_atomic_store32(&alloc_fail_countdown, n);
+}
 
 void fail_next_alloc(void)
 {
-    uacpi_atomic_store32(&alloc_fail_next, 1);
+    fail_nth_alloc(1);
+}
+
+bool cancel_alloc_failure(void)
+{
+    bool was_pending;
+
+    was_pending = uacpi_atomic_load32(&alloc_fail_countdown) != 0;
+    fail_nth_alloc(0);
+    return was_pending;
 }
 
 static bool alloc_should_fail(void)
 {
-    uacpi_u32 expected = 1;
+    uacpi_u32 left;
+
+    left = uacpi_atomic_load32(&alloc_fail_countdown);
 
     // Only one of the allocations gets to fail, no matter how many there are
-    return uacpi_atomic_cmpxchg32(&alloc_fail_next, &expected, 0);
+    while (left != 0) {
+        if (uacpi_atomic_cmpxchg32(&alloc_fail_countdown, &left, left - 1))
+            return left == 1;
+    }
+
+    return false;
 }
 
 #ifdef UACPI_SIZED_FREES
@@ -1037,9 +1070,6 @@ void uacpi_kernel_free_spinlock(uacpi_handle handle)
     mutex_free(handle);
     free(handle);
 }
-
-// The number of spinlocks that are held by this thread
-static THREAD_LOCAL unsigned spinlock_depth;
 
 static void io_invoke_deferred_hooks(void);
 

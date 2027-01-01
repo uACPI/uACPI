@@ -3,7 +3,6 @@
 #include <uacpi/internal/context.h>
 #include <uacpi/internal/io.h>
 #include <uacpi/internal/log.h>
-#include <uacpi/platform/atomic.h>
 #include <uacpi/acpi.h>
 
 #ifndef UACPI_BAREBONES_MODE
@@ -115,9 +114,6 @@ static uacpi_status map_one(
 {
     uacpi_status ret = UACPI_STATUS_OK;
 
-    if (mapping->states[idx] != REGISTER_MAPPING_STATE_NONE)
-        return ret;
-
     if (spec->kind == REGISTER_KIND_GAS) {
         struct acpi_gas *gas = spec->accessors[idx];
 
@@ -149,33 +145,14 @@ static uacpi_status map_one(
 }
 
 static uacpi_status ensure_register_mapped(
-    const struct register_spec *spec, struct register_mapping *mapping
+    const struct register_mapping *mapping
 )
 {
-    uacpi_status ret;
-    uacpi_bool needs_mapping = UACPI_FALSE;
-    uacpi_u8 state;
-    uacpi_cpu_flags flags;
+    if (uacpi_unlikely(mapping->states[0] == REGISTER_MAPPING_STATE_NONE ||
+                       mapping->states[1] == REGISTER_MAPPING_STATE_NONE))
+        return UACPI_STATUS_MAPPING_FAILED;
 
-    state = uacpi_atomic_load8(&mapping->states[0]);
-    needs_mapping |= state == REGISTER_MAPPING_STATE_NONE;
-
-    state = uacpi_atomic_load8(&mapping->states[1]);
-    needs_mapping |= state == REGISTER_MAPPING_STATE_NONE;
-
-    if (!needs_mapping)
-        return UACPI_STATUS_OK;
-
-    flags = uacpi_kernel_lock_spinlock(g_reg_lock);
-
-    ret = map_one(spec, mapping, 0);
-    if (uacpi_unlikely_error(ret))
-        goto out;
-
-    ret = map_one(spec, mapping, 1);
-out:
-    uacpi_kernel_unlock_spinlock(g_reg_lock, flags);
-    return ret;
+    return UACPI_STATUS_OK;
 }
 
 static uacpi_status get_reg(
@@ -238,7 +215,7 @@ uacpi_status uacpi_read_register(
     if (uacpi_unlikely_error(ret))
         return ret;
 
-    ret = ensure_register_mapped(reg, mapping);
+    ret = ensure_register_mapped(mapping);
     if (uacpi_unlikely_error(ret))
         return ret;
 
@@ -297,7 +274,7 @@ uacpi_status uacpi_write_register(
     if (uacpi_unlikely_error(ret))
         return ret;
 
-    ret = ensure_register_mapped(reg, mapping);
+    ret = ensure_register_mapped(mapping);
     if (uacpi_unlikely_error(ret))
         return ret;
 
@@ -318,7 +295,7 @@ uacpi_status uacpi_write_registers(
     if (uacpi_unlikely_error(ret))
         return ret;
 
-    ret = ensure_register_mapped(reg, mapping);
+    ret = ensure_register_mapped(mapping);
     if (uacpi_unlikely_error(ret))
         return ret;
 
@@ -453,11 +430,54 @@ static const struct register_field g_fields[UACPI_REGISTER_FIELD_MAX + 1] = {
     },
 };
 
+static uacpi_bool register_is_used(enum uacpi_register reg)
+{
+    switch (reg) {
+    case UACPI_REGISTER_SLP_CNT:
+    case UACPI_REGISTER_SLP_STS:
+        return uacpi_is_hardware_reduced();
+    case UACPI_REGISTER_RESET:
+        return UACPI_TRUE;
+    default:
+        return !uacpi_is_hardware_reduced();
+    }
+}
+
+static void map_register(enum uacpi_register reg)
+{
+    const struct register_spec *spec = &g_registers[reg];
+    struct register_mapping *mapping = &g_register_mappings[reg];
+    struct acpi_gas *reset_reg = &g_uacpi_rt_ctx.fadt.reset_reg;
+    uacpi_status ret;
+    uacpi_u8 i;
+
+    if (reg == UACPI_REGISTER_RESET &&
+        reset_reg->address_space_id == UACPI_ADDRESS_SPACE_PCI_CONFIG)
+        return;
+
+    for (i = 0; i < 2; ++i) {
+        if (!register_is_used(reg)) {
+            mapping->states[i] = REGISTER_MAPPING_STATE_NOT_NEEDED;
+            continue;
+        }
+
+        ret = map_one(spec, mapping, i);
+        if (uacpi_unlikely_error(ret) && ret != UACPI_STATUS_NOT_FOUND)
+            uacpi_warn("unable to map register %d: %s", reg,
+                       uacpi_status_to_string(ret));
+    }
+}
+
 uacpi_status uacpi_initialize_registers(void)
 {
+    uacpi_u8 i;
+
     g_reg_lock = uacpi_kernel_create_spinlock();
     if (uacpi_unlikely(g_reg_lock == UACPI_NULL))
         return UACPI_STATUS_OUT_OF_MEMORY;
+
+    for (i = 0; i <= UACPI_REGISTER_MAX; ++i)
+        map_register(i);
 
     return UACPI_STATUS_OK;
 }
@@ -503,7 +523,7 @@ uacpi_status uacpi_read_register_field(
     reg = &g_registers[field->reg];
     mapping = &g_register_mappings[field->reg];
 
-    ret = ensure_register_mapped(reg, mapping);
+    ret = ensure_register_mapped(mapping);
     if (uacpi_unlikely_error(ret))
         return ret;
 
@@ -537,7 +557,7 @@ uacpi_status uacpi_write_register_field(
     reg = &g_registers[field->reg];
     mapping = &g_register_mappings[field->reg];
 
-    ret = ensure_register_mapped(reg, mapping);
+    ret = ensure_register_mapped(mapping);
     if (uacpi_unlikely_error(ret))
         return ret;
 

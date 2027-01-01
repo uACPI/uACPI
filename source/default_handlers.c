@@ -10,6 +10,7 @@
 
 #ifndef UACPI_BAREBONES_MODE
 
+#ifndef UACPI_DISABLE_PCI
 #define PCI_ROOT_PNP_ID "PNP0A03"
 #define PCI_EXPRESS_ROOT_PNP_ID "PNP0A08"
 
@@ -25,7 +26,9 @@
 #define PCI_EXPANSION_ROM_REG 0x30
 #define PCI_INTERRUPT_LINE_REG 0x3C
 
-static uacpi_namespace_node *find_pci_root(uacpi_namespace_node *node)
+static uacpi_status find_pci_root(
+    uacpi_namespace_node *node, uacpi_namespace_node **out_root
+)
 {
     static const uacpi_char *pci_root_ids[] = {
         PCI_ROOT_PNP_ID,
@@ -33,14 +36,21 @@ static uacpi_namespace_node *find_pci_root(uacpi_namespace_node *node)
         UACPI_NULL
     };
     uacpi_namespace_node *parent = node->parent;
+    uacpi_status ret;
+    uacpi_bool matches;
 
     while (parent != uacpi_namespace_root()) {
-        if (uacpi_device_matches_pnp_id(parent, pci_root_ids)) {
+        ret = uacpi_match_pnp_id(parent, pci_root_ids, &matches);
+        if (uacpi_unlikely_error(ret))
+            return ret;
+
+        if (matches) {
             uacpi_trace(
                 "found a PCI root node %.4s controlling region %.4s",
                 parent->name.text, node->name.text
             );
-            return parent;
+            *out_root = parent;
+            return UACPI_STATUS_OK;
         }
 
         parent = parent->parent;
@@ -50,7 +60,8 @@ static uacpi_namespace_node *find_pci_root(uacpi_namespace_node *node)
         node, "unable to find PCI root controlling",
         UACPI_STATUS_NOT_FOUND
     );
-    return node;
+    *out_root = node;
+    return UACPI_STATUS_OK;
 }
 
 enum pci_region_state {
@@ -85,6 +96,7 @@ struct pci_region_ctx {
      */
     struct pci_region_device *devices;
     uacpi_size num_devices;
+    uacpi_size max_devices;
 
     // The outcome of the last access
     uacpi_pci_address address;
@@ -273,26 +285,17 @@ static void pci_region_ctx_free(struct pci_region_ctx *ctx)
         pci_region_device_close(&ctx->devices[i]);
 
     if (ctx->devices != UACPI_NULL)
-        uacpi_free(ctx->devices, ctx->num_devices * sizeof(*ctx->devices));
+        uacpi_free(ctx->devices, ctx->max_devices * sizeof(*ctx->devices));
 
     uacpi_free(ctx, sizeof(*ctx));
 }
 
-/*
- * Collect the devices below 'pci_root' that lead to 'device' for as long as
- * they have an _ADR, see pci_region_resolve() for why. If 'out' is NULL the
- * devices are only counted.
- */
-static uacpi_size pci_region_collect_devices(
-    uacpi_namespace_node *pci_root, uacpi_namespace_node *device,
-    struct pci_region_device *out
+static uacpi_size pci_region_device_depth(
+    uacpi_namespace_node *pci_root, uacpi_namespace_node *device
 )
 {
     uacpi_namespace_node *node;
-    uacpi_size depth = 0, count = 0, i;
-    uacpi_object_type type;
-    uacpi_status ret;
-    uacpi_u64 adr;
+    uacpi_size depth = 0;
 
     for (node = device; node != UACPI_NULL && node != pci_root;
          node = node->parent)
@@ -300,7 +303,49 @@ static uacpi_size pci_region_collect_devices(
 
     // There's no root above the device, the best we can do is use its _ADR
     if (node == UACPI_NULL)
-        depth = 1;
+        return 1;
+
+    return depth;
+}
+
+static uacpi_status pci_region_device_init(
+    struct pci_region_device *dev, uacpi_namespace_node *node
+)
+{
+    uacpi_status ret;
+    uacpi_u64 adr;
+
+    ret = uacpi_eval_simple_integer(node, "_ADR", &adr);
+    if (ret != UACPI_STATUS_OK)
+        return ret;
+
+    dev->function = (adr >> 0)  & 0xFF;
+    dev->device   = (adr >> 16) & 0xFF;
+    return UACPI_STATUS_OK;
+}
+
+/*
+ * Collect the devices below 'pci_root' that lead to 'device' for as long as
+ * they have an _ADR, see pci_region_resolve() for why.
+ */
+static uacpi_status pci_region_find_devices(
+    struct pci_region_ctx *ctx, uacpi_namespace_node *pci_root,
+    uacpi_namespace_node *device
+)
+{
+    uacpi_namespace_node *node;
+    uacpi_size depth, i;
+    uacpi_object_type type;
+    uacpi_status ret;
+
+    depth = pci_region_device_depth(pci_root, device);
+    ctx->max_devices = UACPI_MAX(depth, 1);
+
+    ctx->devices = uacpi_kernel_alloc_zeroed(
+        ctx->max_devices * sizeof(*ctx->devices)
+    );
+    if (uacpi_unlikely(ctx->devices == UACPI_NULL))
+        return UACPI_STATUS_OUT_OF_MEMORY;
 
     while (depth-- != 0) {
         node = device;
@@ -311,44 +356,21 @@ static uacpi_size pci_region_collect_devices(
         if (ret != UACPI_STATUS_OK || type != UACPI_OBJECT_DEVICE)
             break;
 
-        ret = uacpi_eval_simple_integer(node, "_ADR", &adr);
+        ret = pci_region_device_init(&ctx->devices[ctx->num_devices], node);
+        if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+            return ret;
         if (ret != UACPI_STATUS_OK)
             break;
 
-        if (out != UACPI_NULL) {
-            out[count].function = (adr >> 0)  & 0xFF;
-            out[count].device   = (adr >> 16) & 0xFF;
-        }
-        count++;
+        ctx->num_devices++;
     }
 
-    return count;
-}
-
-static uacpi_status pci_region_find_devices(
-    struct pci_region_ctx *ctx, uacpi_namespace_node *pci_root,
-    uacpi_namespace_node *device
-)
-{
-    struct pci_region_device *devices;
-    uacpi_size count;
-    uacpi_status ret;
-    uacpi_u64 adr;
-
-    count = pci_region_collect_devices(pci_root, device, UACPI_NULL);
-    if (count != 0) {
-        devices = uacpi_kernel_alloc_zeroed(count * sizeof(*devices));
-        if (uacpi_unlikely(devices == UACPI_NULL))
-            return UACPI_STATUS_OUT_OF_MEMORY;
-
-        ctx->devices = devices;
-        ctx->num_devices = pci_region_collect_devices(
-            pci_root, device, devices
-        );
+    if (ctx->num_devices != 0)
         return UACPI_STATUS_OK;
-    }
 
-    ret = uacpi_eval_simple_integer(pci_root, "_ADR", &adr);
+    ret = pci_region_device_init(&ctx->devices[0], pci_root);
+    if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        return ret;
     if (ret != UACPI_STATUS_OK) {
         uacpi_trace(
             "unable to determine the PCI address of %.4s",
@@ -357,14 +379,6 @@ static uacpi_status pci_region_find_devices(
         return UACPI_STATUS_OK;
     }
 
-    devices = uacpi_kernel_alloc_zeroed(sizeof(*devices));
-    if (uacpi_unlikely(devices == UACPI_NULL))
-        return UACPI_STATUS_OUT_OF_MEMORY;
-
-    devices->function = (adr >> 0)  & 0xFF;
-    devices->device   = (adr >> 16) & 0xFF;
-
-    ctx->devices = devices;
     ctx->num_devices = 1;
     return UACPI_STATUS_OK;
 }
@@ -377,7 +391,9 @@ static uacpi_status pci_region_attach(uacpi_region_attach_data *data)
     uacpi_status ret;
 
     node = data->region_node;
-    pci_root = find_pci_root(node);
+    ret = find_pci_root(node, &pci_root);
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
     /*
      * Find the actual device object that is supposed to be controlling
@@ -414,19 +430,25 @@ static uacpi_status pci_region_attach(uacpi_region_attach_data *data)
     ret = uacpi_eval_simple_integer(pci_root, "_SEG", &value);
     if (ret == UACPI_STATUS_OK)
         ctx->root_address.segment = value;
+    else if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        goto out_free;
 
     ret = uacpi_eval_simple_integer(pci_root, "_BBN", &value);
     if (ret == UACPI_STATUS_OK)
         ctx->root_address.bus = value;
+    else if (uacpi_unlikely(ret == UACPI_STATUS_OUT_OF_MEMORY))
+        goto out_free;
 
     ret = pci_region_find_devices(ctx, pci_root, device);
-    if (uacpi_unlikely_error(ret)) {
-        uacpi_free(ctx, sizeof(*ctx));
-        return ret;
-    }
+    if (uacpi_unlikely_error(ret))
+        goto out_free;
 
     data->out_region_context = ctx;
     return UACPI_STATUS_OK;
+
+out_free:
+    pci_region_ctx_free(ctx);
+    return ret;
 }
 
 static uacpi_status pci_region_detach(uacpi_region_detach_data *data)
@@ -515,9 +537,10 @@ static uacpi_status handle_pci_region(uacpi_region_op op, uacpi_handle op_data)
         return UACPI_STATUS_INVALID_ARGUMENT;
     }
 }
+#endif // !UACPI_DISABLE_PCI
 
 struct memory_region_ctx {
-    uacpi_phys_addr phys;
+    uacpi_u64 phys;
     uacpi_u8 *virt;
     uacpi_size size;
 };
@@ -535,7 +558,7 @@ static uacpi_status memory_region_attach(uacpi_region_attach_data *data)
 
     // FIXME: this really shouldn't try to map everything at once
     ctx->phys = data->generic_info.base;
-    ctx->virt = uacpi_kernel_map(ctx->phys, ctx->size);
+    ctx->virt = uacpi_system_memory_map(ctx->phys, data->generic_info.length);
 
     if (uacpi_unlikely(ctx->virt == UACPI_MAP_FAILED)) {
         ret = UACPI_STATUS_MAPPING_FAILED;
@@ -559,7 +582,7 @@ static uacpi_status memory_region_detach(uacpi_region_detach_data *data)
 }
 
 struct io_region_ctx {
-    uacpi_io_addr base;
+    uacpi_u64 base;
     uacpi_handle handle;
 };
 
@@ -575,7 +598,7 @@ static uacpi_status io_region_attach(uacpi_region_attach_data *data)
 
     ctx->base = info->base;
 
-    ret = uacpi_kernel_io_map(ctx->base, info->length, &ctx->handle);
+    ret = uacpi_system_io_map(ctx->base, info->length, &ctx->handle);
     if (uacpi_unlikely_error(ret)) {
         uacpi_trace_region_error(
             data->region_node, "unable to map an IO", ret
@@ -775,35 +798,32 @@ static uacpi_status handle_io_region(uacpi_region_op op, uacpi_handle op_data)
     }
 }
 
-void uacpi_install_default_address_space_handlers(void)
+uacpi_status uacpi_install_default_address_space_handlers(void)
 {
-    uacpi_namespace_node *root;
+    static const struct {
+        uacpi_region_handler handler;
+        uacpi_u16 space;
+    } handlers[] = {
+        { handle_memory_region, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY },
+        { handle_io_region, UACPI_ADDRESS_SPACE_SYSTEM_IO },
+#ifndef UACPI_DISABLE_PCI
+        { handle_pci_region, UACPI_ADDRESS_SPACE_PCI_CONFIG },
+#endif
+        { handle_table_data_region, UACPI_ADDRESS_SPACE_TABLE_DATA },
+    };
+    uacpi_status ret;
+    uacpi_size i;
 
-    root = uacpi_namespace_root();
+    for (i = 0; i < UACPI_ARRAY_SIZE(handlers); ++i) {
+        ret = uacpi_install_address_space_handler_with_flags(
+            uacpi_namespace_root(), handlers[i].space, handlers[i].handler,
+            UACPI_NULL, UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
+        );
+        if (uacpi_unlikely_error(ret))
+            return ret;
+    }
 
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_SYSTEM_MEMORY,
-        handle_memory_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
-
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_SYSTEM_IO,
-        handle_io_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
-
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_PCI_CONFIG,
-        handle_pci_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
-
-    uacpi_install_address_space_handler_with_flags(
-        root, UACPI_ADDRESS_SPACE_TABLE_DATA,
-        handle_table_data_region, UACPI_NULL,
-        UACPI_ADDRESS_SPACE_HANDLER_DEFAULT
-    );
+    return UACPI_STATUS_OK;
 }
 
 #endif // !UACPI_BAREBONES_MODE

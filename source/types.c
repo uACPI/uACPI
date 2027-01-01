@@ -132,6 +132,9 @@ uacpi_bool uacpi_package_fill(
     if (uacpi_unlikely(num_elements == 0))
         return UACPI_TRUE;
 
+    if (uacpi_unlikely(num_elements > (uacpi_size)-1 / sizeof(uacpi_handle)))
+        return UACPI_FALSE;
+
     pkg->objects = uacpi_kernel_alloc_zeroed(
         num_elements * sizeof(uacpi_handle)
     );
@@ -152,6 +155,8 @@ uacpi_bool uacpi_package_fill(
     return UACPI_TRUE;
 }
 
+static void free_package(uacpi_handle handle);
+
 static uacpi_bool package_alloc(
     uacpi_object *obj, uacpi_size initial_size,
     enum uacpi_prealloc_objects prealloc
@@ -166,7 +171,7 @@ static uacpi_bool package_alloc(
     uacpi_shareable_init(pkg);
 
     if (uacpi_unlikely(!uacpi_package_fill(pkg, initial_size, prealloc))) {
-        uacpi_free(pkg, sizeof(*pkg));
+        free_package(pkg);
         return UACPI_FALSE;
     }
 
@@ -325,23 +330,30 @@ static object_ctor object_constructor_table[UACPI_OBJECT_MAX_TYPE_VALUE + 1] = {
     [UACPI_OBJECT_THERMAL_ZONE] = thermal_zone_alloc,
 };
 
-uacpi_object *uacpi_create_object(uacpi_object_type type)
+uacpi_bool uacpi_construct_object(uacpi_object *obj, uacpi_object_type type)
 {
-    uacpi_object *ret;
     object_ctor ctor;
 
-    ret = uacpi_kernel_alloc_zeroed(sizeof(*ret));
-    if (uacpi_unlikely(ret == UACPI_NULL))
-        return ret;
-
-    uacpi_shareable_init(ret);
-    ret->type = type;
+    uacpi_memzero(obj, sizeof(*obj));
+    uacpi_shareable_init(obj);
+    obj->type = type;
 
     ctor = object_constructor_table[type];
     if (ctor == UACPI_NULL)
+        return UACPI_TRUE;
+
+    return ctor(obj);
+}
+
+uacpi_object *uacpi_create_object(uacpi_object_type type)
+{
+    uacpi_object *ret;
+
+    ret = uacpi_kernel_alloc(sizeof(*ret));
+    if (uacpi_unlikely(ret == UACPI_NULL))
         return ret;
 
-    if (uacpi_unlikely(!ctor(ret))) {
+    if (uacpi_unlikely(!uacpi_construct_object(ret, type))) {
         uacpi_free(ret, sizeof(*ret));
         return UACPI_NULL;
     }
@@ -386,11 +398,8 @@ static void free_plain_no_recurse(uacpi_object *obj, struct free_queue *queue)
 {
     switch (obj->type) {
     case UACPI_OBJECT_PACKAGE:
-        if (uacpi_shareable_unref(obj->package) > 1)
-            break;
-
-        if (uacpi_unlikely(!free_queue_push(queue,
-                                            obj->package))) {
+        if (uacpi_shareable_unref(obj->package) == 1 &&
+            uacpi_unlikely(!free_queue_push(queue, obj->package))) {
             uacpi_warn(
                 "unable to free nested package @%p: not enough memory",
                 obj->package
@@ -421,20 +430,14 @@ static void unref_chain_no_recurse(uacpi_object *obj, struct free_queue *queue)
 {
     uacpi_object *next_obj = UACPI_NULL;
 
-    while (obj) {
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            next_obj = obj->inner_object;
-
-        if (uacpi_shareable_unref(obj) > 1)
-            goto do_next;
-
+    while (obj && uacpi_shareable_unref(obj) == 1) {
         if (obj->type == UACPI_OBJECT_REFERENCE) {
+            next_obj = obj->inner_object;
             uacpi_free(obj, sizeof(*obj));
         } else {
             free_plain_no_recurse(obj, queue);
         }
 
-    do_next:
         obj = next_obj;
         next_obj = UACPI_NULL;
     }
@@ -710,76 +713,41 @@ static void free_object_storage(uacpi_object *obj)
     }
 }
 
+void uacpi_destruct_object(uacpi_object *obj)
+{
+    if (obj->type == UACPI_OBJECT_REFERENCE)
+        uacpi_object_detach_child(obj);
+    else
+        free_object_storage(obj);
+
+    obj->type = UACPI_OBJECT_UNINITIALIZED;
+}
+
 static void free_object(uacpi_object *obj)
 {
     free_object_storage(obj);
     uacpi_free(obj, sizeof(*obj));
 }
 
-static void make_chain_bugged(uacpi_object *obj)
-{
-    uacpi_warn("object refcount bug, marking chain @%p as bugged", obj);
-
-    while (obj) {
-        uacpi_make_shareable_bugged(obj);
-
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            obj = obj->inner_object;
-        else
-            obj = UACPI_NULL;
-    }
-}
-
 void uacpi_object_ref(uacpi_object *obj)
 {
-    while (obj) {
+    if (obj != UACPI_NULL)
         uacpi_shareable_ref(obj);
-
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            obj = obj->inner_object;
-        else
-            obj = UACPI_NULL;
-    }
-}
-
-static void free_chain(uacpi_object *obj)
-{
-    uacpi_object *next_obj = UACPI_NULL;
-
-    while (obj) {
-        if (obj->type == UACPI_OBJECT_REFERENCE)
-            next_obj = obj->inner_object;
-
-        if (uacpi_shareable_refcount(obj) == 0)
-            free_object(obj);
-
-        obj = next_obj;
-        next_obj = UACPI_NULL;
-    }
 }
 
 void uacpi_object_unref(uacpi_object *obj)
 {
-    uacpi_object *this_obj = obj;
+    uacpi_object *next_obj = UACPI_NULL;
 
-    if (!obj)
-        return;
+    while (obj && uacpi_shareable_unref(obj) == 1) {
+        if (obj->type == UACPI_OBJECT_REFERENCE)
+            next_obj = obj->inner_object;
 
-    while (obj) {
-        if (uacpi_unlikely(uacpi_bugged_shareable(obj)))
-            return;
+        free_object(obj);
 
-        uacpi_shareable_unref(obj);
-
-        if (obj->type == UACPI_OBJECT_REFERENCE) {
-            obj = obj->inner_object;
-        } else {
-            obj = UACPI_NULL;
-        }
+        obj = next_obj;
+        next_obj = UACPI_NULL;
     }
-
-    if (uacpi_shareable_refcount(this_obj) == 0)
-        free_chain(this_obj);
 }
 
 static uacpi_status buffer_alloc_and_store(
@@ -948,34 +916,67 @@ static uacpi_status assign_package(uacpi_object *dst, uacpi_object *src,
 
 void uacpi_object_attach_child(uacpi_object *parent, uacpi_object *child)
 {
-    uacpi_u32 refs_to_add;
-
     parent->inner_object = child;
-
-    if (uacpi_unlikely(uacpi_bugged_shareable(parent))) {
-        make_chain_bugged(child);
-        return;
-    }
-
-    refs_to_add = uacpi_shareable_refcount(parent);
-    while (refs_to_add--)
-        uacpi_object_ref(child);
+    uacpi_object_ref(child);
 }
 
 void uacpi_object_detach_child(uacpi_object *parent)
 {
-    uacpi_u32 refs_to_remove;
     uacpi_object *child;
 
     child = parent->inner_object;
     parent->inner_object = UACPI_NULL;
+    uacpi_object_unref(child);
+}
 
-    if (uacpi_unlikely(uacpi_bugged_shareable(parent)))
-        return;
+/*
+ * Whether nothing but its current holder refers to the object, its storage
+ * or any of its elements, in which case it can be moved instead of copied.
+ * Packages nested deeper than depth are treated as shared.
+ */
+static uacpi_bool do_object_is_exclusively_owned(
+    uacpi_object *obj, uacpi_u8 depth
+)
+{
+    uacpi_package *pkg;
+    uacpi_size i;
 
-    refs_to_remove = uacpi_shareable_refcount(parent);
-    while (refs_to_remove--)
-        uacpi_object_unref(child);
+    if (obj == UACPI_NULL)
+        return UACPI_FALSE;
+    if (uacpi_shareable_refcount(obj) != 1)
+        return UACPI_FALSE;
+
+    switch (obj->type) {
+    case UACPI_OBJECT_UNINITIALIZED:
+    case UACPI_OBJECT_INTEGER:
+        return UACPI_TRUE;
+    case UACPI_OBJECT_STRING:
+    case UACPI_OBJECT_BUFFER:
+        return uacpi_shareable_refcount(obj->buffer) == 1;
+    case UACPI_OBJECT_PACKAGE:
+        break;
+    default:
+        return UACPI_FALSE;
+    }
+
+    if (depth == 0)
+        return UACPI_FALSE;
+
+    pkg = obj->package;
+    if (uacpi_shareable_refcount(pkg) != 1)
+        return UACPI_FALSE;
+
+    for (i = 0; i < pkg->count; ++i) {
+        if (!do_object_is_exclusively_owned(pkg->objects[i], depth - 1))
+            return UACPI_FALSE;
+    }
+
+    return UACPI_TRUE;
+}
+
+uacpi_bool uacpi_object_is_exclusively_owned(uacpi_object *obj)
+{
+    return do_object_is_exclusively_owned(obj, 4);
 }
 
 uacpi_object_type uacpi_object_get_type(uacpi_object *obj)
@@ -1290,11 +1291,18 @@ uacpi_status uacpi_object_get_dereferenced(
     uacpi_object *obj, uacpi_object **out
 )
 {
+    uacpi_status ret;
+
     TYPE_CHECK_USER_OBJ(obj, UACPI_OBJECT_REFERENCE_BIT);
 
-    *out = obj->inner_object;
-    uacpi_shareable_ref(*out);
+    ret = uacpi_namespace_read_lock();
+    if (uacpi_unlikely_error(ret))
+        return ret;
 
+    *out = uacpi_unwrap_internal_reference(obj->inner_object);
+    uacpi_object_ref(*out);
+
+    uacpi_namespace_read_unlock();
     return UACPI_STATUS_OK;
 }
 
@@ -1337,8 +1345,6 @@ uacpi_status uacpi_object_assign_package(
                                       UACPI_PREALLOC_OBJECTS_NO)))
         return UACPI_STATUS_OUT_OF_MEMORY;
 
-    obj->type = UACPI_OBJECT_PACKAGE;
-
     for (i = 0; i < in.count; ++i) {
         tmp_obj.package->objects[i] = in.objects[i];
         uacpi_object_ref(tmp_obj.package->objects[i]);
@@ -1376,10 +1382,7 @@ uacpi_status uacpi_object_assign(uacpi_object *dst, uacpi_object *src,
     if (src == dst)
         return ret;
 
-    if (dst->type == UACPI_OBJECT_REFERENCE)
-        uacpi_object_detach_child(dst);
-    else
-        free_object_storage(dst);
+    uacpi_destruct_object(dst);
 
     switch (src->type) {
     case UACPI_OBJECT_UNINITIALIZED:

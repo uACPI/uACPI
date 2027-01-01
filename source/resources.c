@@ -173,6 +173,8 @@ static uacpi_size size_for_aml_irq(
             goto out_full;
         if (irq->sharing != UACPI_EXCLUSIVE)
             goto out_full;
+        if (irq->wake_capability != UACPI_NOT_WAKE_CAPABLE)
+            goto out_full;
 
         return size - 1;
     }
@@ -258,16 +260,13 @@ static uacpi_size extra_size_for_resource_source(
     uacpi_size base_size, uacpi_size reported_size
 )
 {
-    uacpi_size string_length;
-
     if (reported_size <= base_size)
         return 0;
 
     /*
      * The remainder of the descriptor minus the resource index field
      */
-    string_length = (reported_size - base_size) - 1;
-    return UACPI_ALIGN_UP(string_length, sizeof(void*), uacpi_size);
+    return (reported_size - base_size) - 1;
 }
 
 static uacpi_size size_for_aml_resource_source(
@@ -289,7 +288,7 @@ static uacpi_size size_for_aml_resource_source(
     return length;
 }
 
-static uacpi_size extra_size_for_native_address_or_clock_input(
+static uacpi_size extra_size_for_native_address(
     const struct uacpi_resource_spec *spec, void *data, uacpi_size size
 )
 {
@@ -348,6 +347,11 @@ static uacpi_size size_for_aml_extended_irq(
     uacpi_resource_extended_irq *irq = &resource->extended_irq;
     uacpi_size size;
 
+    if (uacpi_unlikely(irq->num_irqs == 0)) {
+        uacpi_error("extended IRQ resource has no interrupts");
+        return 0;
+    }
+
     size = aml_size_with_header(spec);
     size += irq->num_irqs * 4;
     size += size_for_aml_resource_source(&irq->source, UACPI_TRUE);
@@ -355,59 +359,17 @@ static uacpi_size size_for_aml_extended_irq(
     return size;
 }
 
-static uacpi_size extra_size_for_native_gpio_or_pins(
+/*
+ * The pin table, strings and vendor data are stored right after the native
+ * resource. The gaps between them may be kept as well, so reserve space for
+ * everything that follows the fixed part of the descriptor.
+ */
+static uacpi_size extra_size_for_native_variable_part(
     const struct uacpi_resource_spec *spec, void *data, uacpi_size size
 )
 {
-    uacpi_size pin_table_offset;
-
-    /*
-     * These resources pretend to have variable layout by declaring "offset"
-     * fields, but the layout is hardcoded and mandated by the spec to be
-     * very specific. We can use the offset numbers here to calculate the final
-     * length.
-     *
-     * For example, the layout of GPIO connection _always_ looks as follows:
-     * [0...22] -> fixed data
-     * [23...<source name offset - 1>] -> pin table
-     * [<source name offset>...<vendor data offset - 1>] -> source name
-     * [<vendor data offset>...<data offset + data length>] -> vendor data
-     */
-    switch (spec->type) {
-    case UACPI_AML_RESOURCE_GPIO_CONNECTION: {
-        struct acpi_resource_gpio_connection *gpio = data;
-        pin_table_offset = gpio->pin_table_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_FUNCTION: {
-        struct acpi_resource_pin_function *pin = data;
-        pin_table_offset = pin->pin_table_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_CONFIGURATION: {
-        struct acpi_resource_pin_configuration *config = data;
-        pin_table_offset = config->pin_table_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_GROUP: {
-        struct acpi_resource_pin_group *group = data;
-        pin_table_offset = group->pin_table_offset;
-        break;
-    }
-
-    default:
-        return 0;
-    }
-
-    /*
-     * The size we get passed here does not include the header size because
-     * that's how resources are encoded. Subtract it here so that we get the
-     * correct final length.
-     */
-    return size - (pin_table_offset - LARGE_ITEM_HEADER_SIZE);
+    UACPI_UNUSED(data);
+    return size - spec->aml_size;
 }
 
 static uacpi_size size_for_aml_gpio_or_pins(
@@ -459,33 +421,6 @@ static uacpi_size size_for_aml_gpio_or_pins(
     size += vendor_length;
 
     return size;
-}
-
-static uacpi_size extra_size_for_native_pin_group(
-    const struct uacpi_resource_spec *spec, void *data, uacpi_size size
-)
-{
-    uacpi_size source_offset;
-
-    switch (spec->type) {
-    case UACPI_AML_RESOURCE_PIN_GROUP_FUNCTION: {
-        struct acpi_resource_pin_group_function *func = data;
-        source_offset = func->source_offset;
-        break;
-    }
-
-    case UACPI_AML_RESOURCE_PIN_GROUP_CONFIGURATION: {
-        struct acpi_resource_pin_group_configuration *config = data;
-        source_offset = config->source_offset;
-        break;
-    }
-
-    default:
-        return 0;
-    }
-
-    // Same logic as extra_size_for_native_gpio_or_pins
-    return size - (source_offset - LARGE_ITEM_HEADER_SIZE);
 }
 
 static uacpi_size size_for_aml_pin_group(
@@ -562,12 +497,28 @@ static uacpi_size extra_size_for_serial_connection(
     return extra_bytes;
 }
 
+static uacpi_status validate_aml_serial_type(uacpi_u8 type)
+{
+    if (uacpi_unlikely(type < ACPI_SERIAL_TYPE_I2C ||
+                       type > ACPI_SERIAL_TYPE_CSI2)) {
+        uacpi_error("invalid/unsupported serial connection type %d", type);
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
 static uacpi_size aml_size_for_serial_connection(
     const struct uacpi_resource_spec *spec, uacpi_resource *resource
 )
 {
     uacpi_size size;
     uacpi_resource_serial_bus_common *serial_bus = &resource->serial_bus_common;
+    uacpi_status ret;
+
+    ret = validate_aml_serial_type(serial_bus->type);
+    if (uacpi_unlikely_error(ret))
+        return 0;
 
     size = aml_size_with_header(spec);
     size += aml_serial_resource_to_extra_aml_size[serial_bus->type];
@@ -661,7 +612,7 @@ convert_start_dependent_to_native[] = {
 
 static const struct uacpi_resource_convert_instruction
 convert_start_dependent_to_aml[] = {
-    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(1)),
+    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(2)),
         OP(BIT_FIELD_2, AML_F(start_dependent, flags),
            NATIVE_F(start_dependent, compatibility), IMM(0)),
         OP(BIT_FIELD_2, AML_F(start_dependent, flags),
@@ -694,13 +645,15 @@ static const struct uacpi_resource_convert_instruction convert_fixed_dma[] = {
 };
 
 static const struct uacpi_resource_convert_instruction convert_vendor_type0[] = {
-    OP(LOAD_AML_SIZE_32, NATIVE_F(vendor, length)),
+    OP(LOAD_AML_SIZE_16, NATIVE_F(vendor, length)),
+    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(1)),
     OP(FIELD_8, AML_F(vendor_defined_type0, byte_data), NATIVE_F(vendor, data)),
     END(),
 };
 
 static const struct uacpi_resource_convert_instruction convert_vendor_type1[] = {
-    OP(LOAD_AML_SIZE_32, NATIVE_F(vendor, length)),
+    OP(LOAD_AML_SIZE_16, NATIVE_F(vendor, length)),
+    OP(SKIP_IF_AML_SIZE_LESS_THAN, ARG0(1), IMM(1)),
     OP(FIELD_8, AML_F(vendor_defined_type1, byte_data), NATIVE_F(vendor, data)),
     END(),
 };
@@ -762,10 +715,10 @@ convert_generic_register[] = {
            NATIVE_F(addr_type, common.attribute.io.range_type), IMM(0)),       \
         OP(BIT_FIELD_1,                                                        \
            AML_F(addr_type, common.type_flags),                                \
-           NATIVE_F(addr_type, common.attribute.io.translation_type), IMM(4)), \
+           NATIVE_F(addr_type, common.attribute.io.translation), IMM(4)),      \
         OP(BIT_FIELD_1,                                                        \
            AML_F(addr_type, common.type_flags),                                \
-           NATIVE_F(addr_type, common.attribute.io.translation), IMM(5)),      \
+           NATIVE_F(addr_type, common.attribute.io.translation_type), IMM(5)), \
         END(),                                                                 \
     /* Memory type that we don't know, just copy the byte */                   \
     OP(FIELD_8, AML_F(addr_type, common.type_flags),                           \
@@ -942,7 +895,7 @@ static const struct uacpi_resource_convert_instruction convert_pin_group[] = {
     OP(BIT_FIELD_1, AML_F(pin_group, flags),
        NATIVE_F(pin_group, direction), IMM(0)),
     DECODE_RES_PIN_TBL_AND_VENDOR_DATA(
-        pin_group, LABEL, source_lable_offset, label
+        pin_group, LABEL, source_label_offset, label
     ),
     END(),
 };
@@ -951,10 +904,10 @@ static const struct uacpi_resource_convert_instruction convert_pin_group[] = {
     DECODE_SOURCE_INDEX(pin_group_##postfix),                           \
     OP(RESOURCE_SOURCE_NO_INDEX, NATIVE_F(pin_group_##postfix, source), \
        AML_F(pin_group_##postfix, source_offset),                       \
-       ARG2(AML_O(pin_group_##postfix, source_lable_offset))),          \
+       ARG2(AML_O(pin_group_##postfix, source_label_offset))),          \
     OP(LOAD_16_NATIVE, NATIVE_F(pin_group_##postfix, source.length)),   \
     OP(RESOURCE_LABEL, NATIVE_F(pin_group_##postfix, label),            \
-       AML_F(pin_group_##postfix, source_lable_offset),                 \
+       AML_F(pin_group_##postfix, source_label_offset),                 \
        ARG2(AML_O(pin_group_##postfix, vendor_data_offset))),           \
     OP(VENDOR_DATA, AML_F(pin_group_##postfix, vendor_data_offset),     \
        NATIVE_F(pin_group_##postfix, vendor_data_length),               \
@@ -968,8 +921,8 @@ convert_pin_group_function[] = {
        NATIVE_F(pin_group_function, sharing), IMM(0)),
     OP(BIT_FIELD_1, AML_F(pin_group_function, flags),
        NATIVE_F(pin_group_function, direction), IMM(1)),
-    OP(FIELD_16, AML_F(pin_group_function, function),
-       NATIVE_F(pin_group_function, function)),
+    OP(FIELD_16, AML_F(pin_group_function, function_number),
+       NATIVE_F(pin_group_function, function_number)),
     DECODE_PIN_GROUP_RES_SOURCES(function),
     END(),
 };
@@ -1010,15 +963,19 @@ convert_generic_serial_bus[] = {
        NATIVE_F(serial_bus_common, type)),
     OP(RESOURCE_SOURCE_NO_INDEX, NATIVE_F(serial_bus_common, source)),
     OP(LOAD_8_NATIVE, NATIVE_F(serial_bus_common, type)),
-    OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_I2C), IMM(4)),
+    OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_I2C), IMM(5)),
         OP(BIT_FIELD_1, AML_F(serial, type_specific_flags),
            NATIVE_F(i2c_connection, addressing_mode), IMM(0)),
+
+        // _LVR is the high byte of the type-specific flags
+        OP(FIELD_8, AML_F(serial, type_specific_flags) + 1,
+           NATIVE_F(i2c_connection, legacy_virtual_register), IMM(0xFF)),
         OP(FIELD_32, AML_F(serial_i2c, connection_speed),
-           NATIVE_F(i2c_connection, connection_speed), IMM(0xFF)),
+           NATIVE_F(i2c_connection, connection_speed)),
         OP(FIELD_16, AML_F(serial_i2c, slave_address),
            NATIVE_F(i2c_connection, slave_address)),
         END(),
-    OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_SPI), IMM(5)),
+    OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_SPI), IMM(6)),
         OP(BIT_FIELD_1, AML_F(serial, type_specific_flags),
            NATIVE_F(spi_connection, wire_mode), IMM(0)),
         OP(BIT_FIELD_1, AML_F(serial, type_specific_flags),
@@ -1026,7 +983,9 @@ convert_generic_serial_bus[] = {
         OP(FIELD_32, AML_F(serial_spi, connection_speed),
            NATIVE_F(spi_connection, connection_speed), IMM(0xFF)),
         OP(FIELD_8, AML_F(serial_spi, data_bit_length),
-           NATIVE_F(spi_connection, data_bit_length), IMM(5)),
+           NATIVE_F(spi_connection, data_bit_length), IMM(3)),
+        OP(FIELD_16, AML_F(serial_spi, device_selection),
+           NATIVE_F(spi_connection, device_selection)),
         END(),
     OP(SKIP_IF_NOT_EQUALS, ARG0(ACPI_SERIAL_TYPE_UART), IMM(8)),
         OP(BIT_FIELD_2, AML_F(serial, type_specific_flags),
@@ -1229,7 +1188,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_address32,
         uacpi_resource_address32,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_address,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_address32,
         .to_aml = convert_address32,
@@ -1240,7 +1199,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_address16,
         uacpi_resource_address16,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_address,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_address16,
         .to_aml = convert_address16,
@@ -1262,7 +1221,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_address64,
         uacpi_resource_address64,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_address,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_address64,
         .to_aml = convert_address64,
@@ -1282,7 +1241,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_gpio_connection,
         uacpi_resource_gpio_connection,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_gpio_or_pins,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_gpio_or_pins,
         .to_aml = convert_gpio_connection,
         .to_native = convert_gpio_connection,
@@ -1293,7 +1252,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_function,
         uacpi_resource_pin_function,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_gpio_or_pins,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_gpio_or_pins,
         .to_aml = convert_pin_function,
         .to_native = convert_pin_function,
@@ -1315,7 +1274,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_configuration,
         uacpi_resource_pin_configuration,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_gpio_or_pins,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_gpio_or_pins,
         .to_native = convert_pin_configuration,
         .to_aml = convert_pin_configuration,
@@ -1326,7 +1285,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_group,
         uacpi_resource_pin_group,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_gpio_or_pins,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_gpio_or_pins,
         .to_native = convert_pin_group,
         .to_aml = convert_pin_group,
@@ -1337,7 +1296,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_group_function,
         uacpi_resource_pin_group_function,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_pin_group,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_pin_group,
         .to_native = convert_pin_group_function,
         .to_aml = convert_pin_group_function,
@@ -1348,7 +1307,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_pin_group_configuration,
         uacpi_resource_pin_group_configuration,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_pin_group,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_pin_group,
         .to_native = convert_pin_group_configuration,
         .to_aml = convert_pin_group_configuration,
@@ -1359,7 +1318,7 @@ const struct uacpi_resource_spec aml_resources[UACPI_AML_RESOURCE_MAX + 1] = {
         struct acpi_resource_clock_input,
         uacpi_resource_clock_input,
         .size_kind =  UACPI_AML_RESOURCE_SIZE_KIND_VARIABLE,
-        .extra_size_for_native = extra_size_for_native_address_or_clock_input,
+        .extra_size_for_native = extra_size_for_native_variable_part,
         .size_for_aml = size_for_aml_address_or_clock_input,
         .to_native = convert_clock_input,
         .to_aml = convert_clock_input,
@@ -1411,15 +1370,78 @@ static uacpi_status get_aml_resource_size(
     return UACPI_STATUS_OK;
 }
 
-static uacpi_status validate_aml_serial_type(uacpi_u8 type)
+static uacpi_status validate_aml_extended_irq(
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
+)
 {
-    if (uacpi_unlikely(type < ACPI_SERIAL_TYPE_I2C ||
-                       type > ACPI_SERIAL_TYPE_CSI2)) {
-        uacpi_error("invalid/unsupported serial connection type %d", type);
+    struct acpi_resource_extended_irq *irq;
+    uacpi_size irqs_size;
+
+    irq = (struct acpi_resource_extended_irq*)data;
+
+    if (uacpi_unlikely(irq->num_irqs == 0)) {
+        uacpi_error("extended IRQ descriptor has no interrupts");
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    irqs_size = irq->num_irqs * sizeof(uacpi_u32);
+    if (uacpi_unlikely(spec->aml_size + irqs_size > size)) {
+        uacpi_error(
+            "extended IRQ descriptor of %d bytes can't hold %d interrupts",
+            size, irq->num_irqs
+        );
         return UACPI_STATUS_AML_INVALID_RESOURCE;
     }
 
     return UACPI_STATUS_OK;
+}
+
+static uacpi_status validate_aml_serial(
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
+)
+{
+    struct acpi_resource_serial *serial;
+    uacpi_u8 type_size;
+    uacpi_status ret;
+
+    serial = (struct acpi_resource_serial*)data;
+
+    ret = validate_aml_serial_type(serial->type);
+    if (uacpi_unlikely_error(ret))
+        return ret;
+
+    type_size = aml_serial_resource_to_extra_aml_size[serial->type];
+    if (uacpi_unlikely(serial->type_data_length < type_size)) {
+        uacpi_error(
+            "invalid type-specific data length: %d, expected at least %d",
+            serial->type_data_length, type_size
+        );
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    if (uacpi_unlikely(spec->aml_size + serial->type_data_length > size)) {
+        uacpi_error(
+            "serial bus descriptor of %d bytes can't hold %d bytes of "
+            "type-specific data", size, serial->type_data_length
+        );
+        return UACPI_STATUS_AML_INVALID_RESOURCE;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
+static uacpi_status validate_aml_resource(
+    const struct uacpi_resource_spec *spec, uacpi_u8 *data, uacpi_u16 size
+)
+{
+    switch (spec->type) {
+    case UACPI_AML_RESOURCE_SERIAL_CONNECTION:
+        return validate_aml_serial(spec, data, size);
+    case UACPI_AML_RESOURCE_EXTENDED_IRQ:
+        return validate_aml_extended_irq(spec, data, size);
+    default:
+        return UACPI_STATUS_OK;
+    }
 }
 
 uacpi_status uacpi_for_each_aml_resource(
@@ -1465,15 +1487,9 @@ uacpi_status uacpi_for_each_aml_resource(
             return UACPI_STATUS_INTERNAL_ERROR;
         }
 
-        if (spec->type == UACPI_AML_RESOURCE_SERIAL_CONNECTION) {
-            struct acpi_resource_serial *serial;
-
-            serial = (struct acpi_resource_serial*)data;
-
-            ret = validate_aml_serial_type(serial->type);
-            if (uacpi_unlikely_error(ret))
-                return ret;
-        }
+        ret = validate_aml_resource(spec, data, resource_size);
+        if (uacpi_unlikely_error(ret))
+            return ret;
 
         decision = cb(user, data, resource_size, spec);
         switch (decision) {
@@ -1747,15 +1763,15 @@ static uacpi_iteration_decision do_aml_resource_to_native(
             break;
         }
 
-        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_32:
+        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_16:
             accumulator = aml_size;
-            uacpi_memcpy(dst, &accumulator, 4);
+            uacpi_memcpy(dst, &aml_size, sizeof(uacpi_u16));
             break;
 
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_SOURCE:
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_SOURCE_NO_INDEX:
         case UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_LABEL: {
-            uacpi_size offset = 0, max_offset, length = 0;
+            uacpi_size offset, max_offset, length = 0;
             uacpi_char *src_string, *dst_string;
             union {
                 void *ptr;
@@ -1777,8 +1793,27 @@ static uacpi_iteration_decision do_aml_resource_to_native(
                 max_offset = aml_size + header_size;
             }
 
-            offset += base_aml_size_with_header;
-            offset += accumulator;
+            // The descriptor stores where the string starts
+            if (insn->f1.aml_offset) {
+                uacpi_memcpy_zerout(&offset, src, sizeof(offset),
+                                    sizeof(uacpi_u16));
+                CHECK_AML_OFFSET(offset, "resource source");
+
+                if (uacpi_unlikely(offset > max_offset)) {
+                    uacpi_error(
+                        "resource source offset %zu is past its end %zu",
+                        offset, max_offset
+                    );
+                    ctx->st = UACPI_STATUS_AML_INVALID_RESOURCE;
+                    return UACPI_ITERATION_DECISION_BREAK;
+                }
+            } else {
+                offset = base_aml_size_with_header + accumulator;
+            }
+
+            dst_string = PTR_AT(
+                resource_end, offset - base_aml_size_with_header
+            );
 
             if (insn->code != UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_LABEL)
                 dst_name.source->index_present = UACPI_TRUE;
@@ -1810,7 +1845,6 @@ static uacpi_iteration_decision do_aml_resource_to_native(
                 return UACPI_ITERATION_DECISION_BREAK;
             }
 
-            dst_string = PTR_AT(resource_end, accumulator);
             uacpi_memcpy(dst_string, src_string, length);
 
             if (insn->code == UACPI_RESOURCE_CONVERT_OPCODE_RESOURCE_LABEL) {
@@ -1828,22 +1862,31 @@ static uacpi_iteration_decision do_aml_resource_to_native(
             uacpi_memcpy_zerout(&accumulator, src,
                                 sizeof(accumulator), sizeof(uacpi_u16));
             CHECK_AML_OFFSET(accumulator, "pin table");
-
-            accumulator -= base_aml_size_with_header;
             break;
 
         case UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE: {
-            uacpi_u16 entry_count = accumulator / 2;
+            uacpi_u16 pin_table_offset, entry_count;
+
+            uacpi_memcpy(&pin_table_offset, src, sizeof(pin_table_offset));
+            CHECK_AML_OFFSET(pin_table_offset, "pin table");
+
+            if (uacpi_unlikely(pin_table_offset > accumulator)) {
+                uacpi_error(
+                    "pin table offset %u is past its end %u",
+                    pin_table_offset, accumulator
+                );
+                ctx->st = UACPI_STATUS_AML_INVALID_RESOURCE;
+                return UACPI_ITERATION_DECISION_BREAK;
+            }
+
+            accumulator -= pin_table_offset;
+            entry_count = accumulator / 2;
 
             /*
              * Pin table is stored right at the end of the resource buffer,
              * copy the data there.
              */
-            uacpi_memcpy(
-                resource_end,
-                data + base_aml_size_with_header,
-                accumulator
-            );
+            uacpi_memcpy(resource_end, data + pin_table_offset, accumulator);
 
             // Set pin_table_length
             uacpi_memcpy(dst, &entry_count, sizeof(entry_count));
@@ -1855,12 +1898,17 @@ static uacpi_iteration_decision do_aml_resource_to_native(
         }
 
         case UACPI_RESOURCE_CONVERT_OPCODE_VENDOR_DATA: {
-            uacpi_size length;
-            uacpi_u16 data_offset, offset_from_end;
+            uacpi_u16 data_offset, offset_from_end, length;
             void *native_dst, *vendor_data;
 
             uacpi_memcpy(&data_offset, src, sizeof(data_offset));
             CHECK_AML_OFFSET(data_offset, "vendor data");
+
+            // The vendor data length always follows its offset
+            uacpi_memcpy(&length, src + sizeof(data_offset), sizeof(length));
+            CHECK_AML_OOB(
+                (uacpi_u32)data_offset + length, "end of ", "vendor data"
+            );
 
             vendor_data = data + data_offset;
 
@@ -1870,7 +1918,6 @@ static uacpi_iteration_decision do_aml_resource_to_native(
              */
             data_offset -= header_size;
 
-            length = aml_size - data_offset;
             if (length == 0)
                 break;
 
@@ -1887,7 +1934,8 @@ static uacpi_iteration_decision do_aml_resource_to_native(
 
         case UACPI_RESOURCE_CONVERT_OPCODE_SERIAL_TYPE_SPECIFIC: {
             uacpi_resource_serial_bus_common *serial_bus_common;
-            uacpi_u8 serial_type, extra_size, type_length;
+            uacpi_u8 serial_type, extra_size;
+            uacpi_u16 type_length;
 
             serial_bus_common = &resource->serial_bus_common;
             serial_type = *src;
@@ -1907,14 +1955,6 @@ static uacpi_iteration_decision do_aml_resource_to_native(
             base_aml_size_with_header += extra_size;
 
             type_length = serial_bus_common->type_data_length;
-            if (uacpi_unlikely(type_length < extra_size)) {
-                uacpi_error(
-                    "invalid type-specific data length: %d, "
-                    "expected at least %d", type_length, extra_size
-                );
-                ctx->st = UACPI_STATUS_AML_INVALID_RESOURCE;
-                return UACPI_ITERATION_DECISION_BREAK;
-            }
 
             /*
              * Calculate the length of the vendor data. All the extra data
@@ -2012,6 +2052,8 @@ uacpi_status uacpi_native_resources_from_aml(
     ctx.buf = resources->entries;
 
     ret = uacpi_for_each_aml_resource(aml_buffer, do_aml_resource_to_native, &ctx);
+    if (uacpi_likely_success(ret))
+        ret = ctx.st;
     if (uacpi_unlikely_error(ret)) {
         uacpi_free_resources(resources);
         return ret;
@@ -2036,6 +2078,8 @@ uacpi_status uacpi_get_resource_from_buffer(
     );
     if (uacpi_unlikely_error(ret))
         return ret;
+    if (uacpi_unlikely_error(ctx.st))
+        return ctx.st;
 
     resource = uacpi_kernel_alloc_zeroed(ctx.size);
     if (uacpi_unlikely(resource == UACPI_NULL))
@@ -2046,6 +2090,8 @@ uacpi_status uacpi_get_resource_from_buffer(
     ctx.just_one = UACPI_TRUE;
 
     ret = uacpi_for_each_aml_resource(aml_buffer, do_aml_resource_to_native, &ctx);
+    if (uacpi_likely_success(ret))
+        ret = ctx.st;
     if (uacpi_unlikely_error(ret)) {
         uacpi_free_resource(resource);
         return ret;
@@ -2198,7 +2244,6 @@ static uacpi_iteration_decision do_native_resource_to_aml(
     uacpi_u8 pc = 0;
     uacpi_u8 *dst_base, *src, *dst;
     uacpi_u32 aml_size, base_aml_size_with_header, accumulator = 0;
-    void *resource_end;
 
     spec = resource_spec_from_native(resource);
     aml_size = aml_size_for_native_resource(resource, spec);
@@ -2212,7 +2257,6 @@ static uacpi_iteration_decision do_native_resource_to_aml(
     base_aml_size_with_header += aml_resource_kind_to_header_size[
         spec->resource_kind
     ];
-    resource_end = PTR_AT(resource, spec->native_size);
 
     if (spec->resource_kind == UACPI_AML_RESOURCE_KIND_LARGE) {
         *dst_base = ACPI_LARGE_ITEM | type_to_aml_resource[spec->type];
@@ -2237,12 +2281,22 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             uacpi_u8 i, *array_size, bytes = 1;
             uacpi_u16 mask = 0;
 
-            array_size = NATIVE_OFFSET(resource, insn->f3.arg2);
-            for (i = 0; i < *array_size; ++i)
-                mask |= 1 << src[i];
-
             if (insn->code == UACPI_RESOURCE_CONVERT_OPCODE_PACKED_ARRAY_16)
                 bytes = 2;
+
+            array_size = NATIVE_OFFSET(resource, insn->f3.arg2);
+            for (i = 0; i < *array_size; ++i) {
+                if (uacpi_unlikely(src[i] >= bytes * 8)) {
+                    uacpi_error(
+                        "IRQ or DMA channel %u is out of range, max is %u",
+                        src[i], (bytes * 8) - 1
+                    );
+                    ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+                    return UACPI_ITERATION_DECISION_BREAK;
+                }
+
+                mask |= 1 << src[i];
+            }
 
             uacpi_memcpy(dst, &mask, bytes);
             break;
@@ -2251,11 +2305,17 @@ static uacpi_iteration_decision do_native_resource_to_aml(
         case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_1:
         case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_2:
         case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_3:
-        case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_6:
-            *dst |= *src << insn->f3.imm;
-            break;
+        case UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_6: {
+            uacpi_u8 mask;
 
-        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_32:
+            mask = (insn->code - UACPI_RESOURCE_CONVERT_OPCODE_BIT_FIELD_1) + 1;
+            mask = (1 << mask) - 1;
+
+            *dst |= (*src & mask) << insn->f3.imm;
+            break;
+        }
+
+        case UACPI_RESOURCE_CONVERT_OPCODE_LOAD_AML_SIZE_16:
             accumulator = aml_size;
             break;
 
@@ -2313,36 +2373,51 @@ static uacpi_iteration_decision do_native_resource_to_aml(
             accumulator *= sizeof(uacpi_u16);
             break;
 
-        case UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE:
+        case UACPI_RESOURCE_CONVERT_OPCODE_PIN_TABLE: {
+            uacpi_u16 *pin_table;
+
             /*
              * The pin table resides right at the end of the base resource,
              * set the offset to it in the AML we're encoding.
              */
             uacpi_memcpy(dst, &base_aml_size_with_header, sizeof(uacpi_u16));
 
-            /*
-             * Copy the actual data. It also resides right at the end of the
-             * native base resource.
-             */
+            if (accumulator == 0)
+                break;
+
+            uacpi_memcpy(&pin_table, NATIVE_OFFSET(resource, insn->f3.arg2),
+                         sizeof(void*));
+            if (uacpi_unlikely(pin_table == UACPI_NULL)) {
+                uacpi_error(
+                    "pin_table_length is %u, but pointer is NULL",
+                    accumulator / 2
+                );
+                ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+                return UACPI_ITERATION_DECISION_BREAK;
+            }
+
             uacpi_memcpy(
-                dst_base + base_aml_size_with_header,
-                resource_end,
-                accumulator
+                dst_base + base_aml_size_with_header, pin_table, accumulator
             );
             break;
+        }
 
         case UACPI_RESOURCE_CONVERT_OPCODE_VENDOR_DATA: {
-            uacpi_u16 vendor_data_length, data_offset, vendor_data_offset;
+            uacpi_u16 vendor_data_length, vendor_data_offset;
             uacpi_u8 *vendor_data;
+            uacpi_size full_aml_size;
 
             // Read the vendor_data pointer
             uacpi_memcpy(&vendor_data, NATIVE_OFFSET(resource, insn->f3.arg2),
                          sizeof(void*));
             uacpi_memcpy(&vendor_data_length, src, sizeof(uacpi_u16));
 
-            if (vendor_data == UACPI_NULL) {
-                uacpi_size full_aml_size;
+            full_aml_size = aml_size;
+            full_aml_size += aml_resource_kind_to_header_size[
+                spec->resource_kind
+            ];
 
+            if (vendor_data == UACPI_NULL) {
                 if (uacpi_unlikely(vendor_data_length != 0)) {
                     uacpi_error(
                         "vendor_data_length is %d, but pointer is NULL",
@@ -2357,24 +2432,12 @@ static uacpi_iteration_decision do_native_resource_to_aml(
                  * that we fill the vendor data offset field correctly, meaning
                  * we set it to the total length of the resource.
                  */
-                full_aml_size = aml_size;
-                full_aml_size += aml_resource_kind_to_header_size[
-                    spec->resource_kind
-                ];
-
                 uacpi_memcpy(dst, &full_aml_size, sizeof(uacpi_u16));
                 break;
             }
 
-            /*
-             * Calculate the offset of vendor data from the end of the native
-             * resource and use it since it matches the offset from the end of
-             * the AML resource.
-             *
-             * Non-zero value means there's a source string in between.
-             */
-            data_offset = vendor_data - (uacpi_u8*)resource_end;
-            vendor_data_offset = data_offset + base_aml_size_with_header;
+            // Vendor data is always the last part of these descriptors
+            vendor_data_offset = full_aml_size - vendor_data_length;
 
             // Write vendor_data_offset
             uacpi_memcpy(dst, &vendor_data_offset, sizeof(uacpi_u16));
@@ -2401,11 +2464,10 @@ static uacpi_iteration_decision do_native_resource_to_aml(
 
         case UACPI_RESOURCE_CONVERT_OPCODE_SERIAL_TYPE_SPECIFIC: {
             uacpi_u8 serial_type = *src;
-            *dst = serial_type;
+            uacpi_u8 *vendor_data;
+            uacpi_u16 type_data_length;
 
-            ctx->st = validate_aml_serial_type(serial_type);
-            if (uacpi_unlikely_error(ctx->st))
-                return UACPI_ITERATION_DECISION_BREAK;
+            *dst = serial_type;
 
             if (uacpi_unlikely(resource->type !=
                                aml_serial_to_native_type(serial_type))) {
@@ -2417,24 +2479,38 @@ static uacpi_iteration_decision do_native_resource_to_aml(
                 return UACPI_ITERATION_DECISION_BREAK;
             }
 
-            // Rebase the end pointer & size now that we know the serial type
-            resource_end = PTR_AT(
-                resource_end,
-                aml_serial_resource_to_extra_native_size[serial_type]
-            );
+            // Rebase the size now that we know the serial type
             base_aml_size_with_header += aml_serial_resource_to_extra_aml_size[
                 serial_type
             ];
 
             accumulator = resource->serial_bus_common.vendor_data_length;
+
+            type_data_length = aml_serial_resource_to_extra_aml_size[
+                serial_type
+            ];
+            type_data_length += accumulator;
+            uacpi_memcpy(
+                dst_base + AML_O(serial, type_data_length),
+                &type_data_length, sizeof(type_data_length)
+            );
+
             if (accumulator == 0)
                 break;
 
+            vendor_data = resource->serial_bus_common.vendor_data;
+            if (uacpi_unlikely(vendor_data == UACPI_NULL)) {
+                uacpi_error(
+                    "vendor_data_length is %u, but pointer is NULL",
+                    accumulator
+                );
+                ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+                return UACPI_ITERATION_DECISION_BREAK;
+            }
+
             // Copy vendor data
             uacpi_memcpy(
-                dst_base + base_aml_size_with_header,
-                resource_end,
-                accumulator
+                dst_base + base_aml_size_with_header, vendor_data, accumulator
             );
             break;
         }
@@ -2483,6 +2559,13 @@ static uacpi_iteration_decision accumulate_aml_buffer_size(
     size_for_this = aml_size_for_native_resource(resource, spec);
     if (size_for_this == 0 || (ctx->size + size_for_this) < ctx->size) {
         uacpi_error("invalid aml size for native resource: %zu",
+                    size_for_this);
+        ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
+        return UACPI_ITERATION_DECISION_BREAK;
+    }
+
+    if (uacpi_unlikely(size_for_this > 0xFFFF)) {
+        uacpi_error("native resource is too large for AML: %zu bytes",
                     size_for_this);
         ctx->st = UACPI_STATUS_INVALID_ARGUMENT;
         return UACPI_ITERATION_DECISION_BREAK;

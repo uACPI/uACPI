@@ -2887,8 +2887,9 @@ static uacpi_status initialize_gpes(void)
             uacpi_error(
                 "FADT GPE block 1 [%d->%d] collides with GPE block 0 "
                 "[%d->%d], ignoring",
-                0, gpe0_regs * EVENTS_PER_GPE_REGISTER, fadt->gpe1_base,
-                gpe1_regs * EVENTS_PER_GPE_REGISTER
+                fadt->gpe1_base,
+                fadt->gpe1_base + gpe1_regs * EVENTS_PER_GPE_REGISTER,
+                0, gpe0_regs * EVENTS_PER_GPE_REGISTER
             );
             gpe1_regs = 0;
             goto out;
@@ -3133,6 +3134,8 @@ void uacpi_deinitialize_events(void)
             handle_sci, g_uacpi_rt_ctx.sci_handle
         );
         g_uacpi_rt_ctx.sci_handle_valid = UACPI_FALSE;
+
+        uacpi_kernel_wait_for_work_completion();
     }
 
     /*
@@ -3173,6 +3176,8 @@ void uacpi_deinitialize_events(void)
         if (fixed_event_handlers[i].handler)
             uacpi_uninstall_fixed_event_handler(i);
     }
+
+    uacpi_memzero(&fixed_event_handlers, sizeof(fixed_event_handlers));
 
     if (g_gpe_state_slock != UACPI_NULL) {
         uacpi_kernel_free_spinlock(g_gpe_state_slock);

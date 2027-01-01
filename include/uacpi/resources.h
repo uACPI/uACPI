@@ -321,7 +321,7 @@ typedef struct uacpi_resource_start_dependent {
 } uacpi_resource_start_dependent;
 
 typedef struct uacpi_resource_vendor_defined {
-    uacpi_u8 length;
+    uacpi_u16 length;
     uacpi_u8 data[];
 } uacpi_resource_vendor;
 
@@ -363,10 +363,10 @@ typedef struct uacpi_io_connection_flags {
 } uacpi_io_connection_flags;
 
 // pull_configuration
-#define UACPI_PIN_CONFIG_DEFAULT 0x00
-#define UACPI_PIN_CONFIG_PULL_UP 0x01
-#define UACPI_PIN_CONFIG_PULL_DOWN 0x02
-#define UACPI_PIN_CONFIG_NO_PULL 0x03
+#define UACPI_PULL_DEFAULT 0x00
+#define UACPI_PULL_UP 0x01
+#define UACPI_PULL_DOWN 0x02
+#define UACPI_PULL_NONE 0x03
 
 typedef struct uacpi_resource_gpio_connection {
     uacpi_u8 revision_id;
@@ -413,6 +413,7 @@ typedef struct uacpi_resource_serial_bus_common {
 typedef struct uacpi_resource_i2c_connection {
     uacpi_resource_serial_bus_common common;
     uacpi_u8 addressing_mode;
+    uacpi_u8 legacy_virtual_register;
     uacpi_u16 slave_address;
     uacpi_u32 connection_speed;
 } uacpi_resource_i2c_connection;
@@ -564,7 +565,7 @@ typedef struct uacpi_resource_pin_group_function {
     uacpi_u8 revision_id;
     uacpi_u8 sharing;
     uacpi_u8 direction;
-    uacpi_u16 function;
+    uacpi_u16 function_number;
     uacpi_u16 vendor_data_length;
     uacpi_resource_source source;
     uacpi_resource_label label;

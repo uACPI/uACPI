@@ -252,6 +252,9 @@ extern uacpi_phys_addr g_rsdp;
 // Don't describe any GPE blocks in the FADT, must be set prior to make_xsdt
 extern bool g_no_fadt_gpe_blocks;
 
+// Put the PM1a event block in system memory, must be set prior to make_xsdt
+extern bool g_mmio_pm1_evt_blk;
+
 /*
  * The fake hardware that we describe via the FADT. The event registers are
  * emulated closely enough to make it possible to trigger a fixed or a general
@@ -358,6 +361,8 @@ void work_wait_for_waiter(void);
 
 // Make the next call to uacpi_kernel_alloc(_zeroed) fail
 void fail_next_alloc(void);
+void fail_nth_alloc(uacpi_u32 n);
+bool cancel_alloc_failure(void);
 
 // Make the next call to uacpi_kernel_create_work_item fail
 void fail_next_work_item(void);
@@ -372,6 +377,8 @@ UACPI_PACKED(struct full_xsdt {
     struct acpi_fadt *fadt;
     struct acpi_sdt_hdr *ssdts[];
 })
+
+uacpi_u8 gen_checksum(void *table, uacpi_size size);
 
 void set_oem(char (*oemid)[6]);
 void set_oem_table_id(char (*oemid_table_id)[8]);
@@ -392,6 +399,17 @@ static inline void ensure_ok_status(uacpi_status st)
         return;
 
     error("uACPI error: %s", uacpi_status_to_string(st));
+}
+
+static inline void ensure_status(uacpi_status st, uacpi_status expected)
+{
+    if (st == expected)
+        return;
+
+    error(
+        "unexpected status: %s (expected %s)", uacpi_status_to_string(st),
+        uacpi_status_to_string(expected)
+    );
 }
 
 static inline const char *uacpi_log_level_to_string(uacpi_log_level lvl)

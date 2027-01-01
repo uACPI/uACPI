@@ -29,59 +29,58 @@ A portable and easy-to-integrate implementation of the Advanced Configuration an
 
 ### 1. Performance
 
-uACPI shows a consistent speedup of about **3.5x** over ACPICA in synthetic AML tests.
+uACPI loads the ACPI tables of a typical real machine **3.8x** faster than ACPICA,
+and up to **12x** faster if there's a lot of AML. It also makes **3x** fewer
+allocations while doing so.
 
-<details><summary>More details</summary>
+| Real firmware, 618 machines | Typical machine (median) | All machines combined |
+|---|---|---|
+| Loading all tables | **3.8x** faster | **6.0x** faster |
+| Loading all tables & initializing the namespace | **3.0x** faster | **4.7x** faster |
+| Evaluating `_STA`, `_HID`, `_CRS`, `_PRT` etc. of every device | **3.1x** faster | **5.0x** faster |
+| Allocations made while loading all tables | **3.0x** fewer | **3.1x** fewer |
 
-Code that was tested:
-```asl
-Method (TOMS, 2, NotSerialized) {
-    Return ((Arg1 - Arg0) / 10000)
-}
+The more objects the firmware defines, the bigger the difference:
 
-Method (ADDM, 1, NotSerialized) {
-    Local0 = 0
+| Objects in the namespace | ACPICA | uACPI | |
+|---|---|---|---|
+| 342 - 2290 | 1.09 ms | 0.39 ms | 2.8x |
+| 2307 - 3097 | 2.29 ms | 0.69 ms | 3.3x |
+| 3113 - 5492 | 6.48 ms | 1.17 ms | 5.5x |
+| 5520 - 32638 | 16.73 ms | 2.19 ms | 7.6x |
 
-    While (Arg0) {
-        Local0 += Arg0 + Arg0
-        Arg0--
-    }
+<details><summary>Synthetic AML tests</summary>
 
-    Return (Local0)
-}
+| Test | ACPICA | uACPI | Speedup | Allocations |
+|---|---|---|---|---|
+| Name lookups in a large scope | 384 ms | 77 ms | 4.96x | 76x fewer |
+| Sorting a package | 61 ms | 25 ms | 2.42x | 30x fewer |
+| Recursive method calls | 153 ms | 92 ms | 1.66x | 39x fewer |
+| Patching a resource template | 166 ms | 116 ms | 1.43x | 10x fewer |
+| String manipulation | 177 ms | 140 ms | 1.26x | 7x fewer |
+| Building & passing packages | 294 ms | 244 ms | 1.20x | 4x fewer |
+| Sieve of Eratosthenes in a buffer | 197 ms | 167 ms | 1.18x | 41x fewer |
+| Mutexes & serialized methods | 222 ms | 198 ms | 1.12x | 11x fewer |
+| Integer additions | 876 ms | 834 ms | 1.05x | 33x fewer |
+| SystemMemory field accesses | 318 ms | 358 ms | 0.89x | 24x fewer |
 
-// Record start time
-Local0 = Timer
+</details>
 
-// Run 10 million additions
-Local1 = ADDM(10000000)
+<details><summary>How this was measured</summary>
 
-// Make sure the answer matches expected
-If (Local1 != 0x5AF31112D680) {
-    Printf("Bad test result %o", Local1)
-    Return (1)
-}
-
-// Record end time
-Local2 = Timer
-
-Printf("10,000,000 additions took %o ms",
-       ToDecimalString(TOMS(Local0, Local2)))
-```
-
-Compile options (acpiexec and uACPI's test-runner): `-O3 -flto -march=znver4 -mtune=znver4`  
-CPU: AMD Ryzen 9 9950X3D  
-Raw test scores (~average over 10 runs):
-- ACPICA: 16661 ms
-- uACPI: 4753 ms
-
-**Raw difference: 3.5053x**
+- Both libraries were linked against the same host code: `malloc`, inlined atomic semaphores, the same clock and the same fake hardware
+- ACPICA was built without any of its debug options, and with an object cache provided by the host like it is on Linux, as that's faster than its own one
+- Compile options for both: `-O3 -flto -march=native`, GCC 15.2
+- CPU: AMD Ryzen 9 9950X3D (in a KVM guest)
+- ACPICA version: 20260930
+- The numbers are the CPU time of the fastest out of 5 runs
+- Firmware comes from [ACPIDumps](https://github.com/UltraOS/ACPIDumps). Out of 692 machines, 7 were left out because they have AML loops that run into the timeout, and 67 because the two libraries didn't end up with the same number of objects or successful evaluations
 
 </details>
 
 Real hardware tests of the same operating system using uACPI vs ACPICA show
 at least a **1.75-2x speedup** while measuring the time it takes to load the initial
-AML namespace.
+AML namespace. These were measured with an older version of uACPI.
 
 <details><summary>More details</summary>
 

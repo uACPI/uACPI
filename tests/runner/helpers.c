@@ -6,8 +6,11 @@
 #include <uacpi/acpi.h>
 
 bool g_no_fadt_gpe_blocks;
+bool g_mmio_pm1_evt_blk;
 
-static uacpi_u8 gen_checksum(void *table, uacpi_size size)
+static uint16_t fake_pm1a_evt_mem[FAKE_PM1_EVT_LEN / 2];
+
+uacpi_u8 gen_checksum(void *table, uacpi_size size)
 {
     uacpi_u8 *bytes = table;
     uacpi_u8 csum = 0;
@@ -49,6 +52,7 @@ static struct full_xsdt *do_make_xsdt(
     struct full_xsdt *xsdt;
     size_t i;
     struct acpi_fadt *fadt;
+    struct acpi_gas *pm1a_evt_gas;
     struct acpi_facs *facs;
     struct acpi_sdt_hdr *dsdt;
 
@@ -95,7 +99,14 @@ static struct full_xsdt *do_make_xsdt(
 
     fadt->sci_int = FAKE_SCI_IRQ;
 
-    fadt->pm1a_evt_blk = FAKE_PM1A_EVT_BLK;
+    if (g_mmio_pm1_evt_blk) {
+        pm1a_evt_gas = &fadt->x_pm1a_evt_blk;
+        pm1a_evt_gas->address_space_id = UACPI_ADDRESS_SPACE_SYSTEM_MEMORY;
+        pm1a_evt_gas->register_bit_width = FAKE_PM1_EVT_LEN * 8;
+        pm1a_evt_gas->address = (uintptr_t)fake_pm1a_evt_mem;
+    } else {
+        fadt->pm1a_evt_blk = FAKE_PM1A_EVT_BLK;
+    }
     fadt->pm1_evt_len = FAKE_PM1_EVT_LEN;
 
     fadt->pm2_cnt_blk = 0xCCDD;

@@ -10,6 +10,7 @@
 #include <uacpi/kernel_api.h>
 #include <uacpi/namespace.h>
 #include <uacpi/notify.h>
+#include <uacpi/registers.h>
 #include <uacpi/sleep.h>
 #include <uacpi/uacpi.h>
 
@@ -2420,6 +2421,21 @@ void test_fixed_events(void)
      */
 }
 
+// Expects a FADT whose PM1a event block is in system memory
+void test_mmio_pm1_evt_blk(void)
+{
+    uacpi_u64 value;
+
+    CHECK_OK(uacpi_read_register(UACPI_REGISTER_PM1_STS, &value));
+    CHECK(value == 0);
+
+    CHECK_OK(uacpi_write_register(
+        UACPI_REGISTER_PM1_EN, ACPI_PM1_EN_PWRBTN_EN_MASK
+    ));
+    CHECK_OK(uacpi_read_register(UACPI_REGISTER_PM1_EN, &value));
+    CHECK(value == ACPI_PM1_EN_PWRBTN_EN_MASK);
+}
+
 // Expects a FADT that doesn't describe any GPE blocks
 void test_gpe_block_without_fadt_gpes(void)
 {
@@ -2503,4 +2519,19 @@ void test_state_reset_vs_gpe_work(void)
 void test_state_reset_vs_notifications(void)
 {
     do_test_state_reset_vs_work(false);
+}
+
+/*
+ * Nothing but the SCI handler itself has to be waited for if there are no GPE
+ * blocks to uninstall.
+ */
+void test_state_reset_vs_sci(void)
+{
+    work_threads_start();
+
+    // The handler is stopped right before it reads PM1_EN
+    CHECK(fake_irq_raise_parked(FAKE_SCI_IRQ, FAKE_PM1A_EVT_BLK + 2));
+
+    uacpi_state_reset();
+    work_threads_stop();
 }

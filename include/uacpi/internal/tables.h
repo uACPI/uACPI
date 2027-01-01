@@ -22,6 +22,9 @@ void uacpi_deinitialize_tables(void);
 
 uacpi_bool uacpi_signatures_match(const void *const lhs, const void *const rhs);
 uacpi_status uacpi_check_table_signature(void *table, const uacpi_char *expect);
+void uacpi_make_printable_table_header(
+    const struct acpi_sdt_hdr *hdr, struct acpi_sdt_hdr *out_hdr
+);
 uacpi_status uacpi_verify_table_checksum(
     void *table, uacpi_size size, uacpi_u8 *out_flags
 );
